@@ -321,3 +321,123 @@ behind them is old.
   file names.
 - **Tests:** 301 to 307 (grounded-rag provenance, `eval/cost.py` edge cases,
   `check_run --provider`, `RR_MAX_SEARCH_K=0`).
+
+## 2026-11-23: Numbers are compared at the precision the answer shows
+
+- **What:** a number of the answer matches a numeric key fact when the fact,
+  rounded (half up, on the decimal value) to the decimals and the scale written
+  in the answer, equals the number written. This replaces the ±1% band of
+  `eval/score.py`. "8,0 billion" matches 7,979 (millions) and "6 %" matches 6.4;
+  "15 413" does not match 15 421, nor does "6.5" or "6.42" match 6.43. A scale
+  word or suffix (million, billion, B, bn, Mrd, miljard and others) is applied,
+  and a fact of 1000 or more may be read as units, thousands or millions. A
+  number is always also tried as written, because a fact's unit is not known.
+  The LLM judge's rubric says the same (new `RUBRIC_ID`).
+- **`min_decimals`:** a question may carry this optional integer, the precision
+  its text asks for. The number must then also show at least that many
+  decimals, at the fact's own scale; a fact never has to show more decimals than
+  its label has (an integer fact needs none). Set to 1 on `nu01`, `nu02`, `nu03`
+  and `nu07`, the four questions that say "one decimal". The precision rule alone
+  accepted "6 %" for the 6.43% of `nu01`, which does not answer "one decimal".
+- **Label corrected, `nu03`:** 3.825 becomes 3.846. Source `05_mdna.txt`,
+  "Greater China 64,377 (4) % 66,952": 1 - 64,377 / 66,952 = 0.038460 = 3.846%.
+  3.825 was a midpoint chosen so that the old ±1% band accepted 3.8 and 3.85;
+  with the precision rule the true value does it directly (3.8 and 3.85 pass,
+  3.9 and 3.84 fail). Nothing else in `eval/questions.jsonl` changed.
+- **Why:** a ±1% band is the wrong test of "same number". It accepted 15 413 for
+  15 421 (shown before the fix) and rejected a rounding to the digits the answer
+  claims. Reading the answer at its own precision accepts honest rounding and
+  rejects a wrong digit; `min_decimals` keeps a question's own demand.
+- **Numbers:** re-scored offline from the stored answers (no LLM call) with
+  three rules: ±1%, precision alone, precision plus `min_decimals`. Precision
+  alone moved 3 records from fail to pass (`nu01` answered "6 %": `r122e` agent,
+  `r126e` agent repeats 1 and 2) and none the other way; with `min_decimals`
+  those 3 fail again, so the final rule gives the same verdict as ±1% on all 560
+  records (checked again after the label corrections). Every total, majority, McNemar p, count by type and cost per correct
+  answer is unchanged. Earlier entries quote the figures of their day.
+- **Labels corrected, `nu01`, `nu02`, `nu07`:** 6.4 becomes 6.43, 26.2 becomes
+  26.23, 9.7 becomes 9.67 (`eval/paraphrases.jsonl` follows for `nu02` and its
+  two rephrasings, which also get `min_decimals: 1`). They were rounded to the
+  one decimal the question asks for, so the full "6.43 %" failed against 6.4.
+  From the sources in `05_mdna.txt` and `06_market_risk.txt`: 416,161 / 391,035
+  - 1 = 0.064255, 109,158 / 416,161 = 0.262298, 590 / 538 - 1 = 0.096654. With
+  `min_decimals: 1`, "6.4 %" and "6.43 %" both pass for 6.43 (6.43 rounded to
+  one decimal is 6.4), "6 %" and "6.5 %" fail; likewise for the other two. The
+  other numeric facts were checked and are exact: 91.3 and the integers are
+  quoted from the source, 41616.1 is 10% of 416,161, 104.7 is 89.3 + 15.4.
+- **Limit:** a one-digit answer is accepted over a wide range when a question sets
+  no `min_decimals`.
+
+## 2026-11-23: A refusal that cites its sources is still a refusal
+
+- **What:** `rr/refusal.py::detect_refusal`, used by `rr/common.py::is_refusal`
+  at run time and by `eval/score.py` when scoring (the recorded `refused` flag
+  OR the answer text). An answer is a refusal when every sentence is a refusal,
+  or when its first sentence is a strong refusal and the rest only describes what
+  the sources contain, with or without `[S#]` markers. A hesitation followed by a
+  claim ("I'm not sure, but revenue was 416 billion [S1].") is an answer, as is a
+  claim before the refusal sentence. `cited_refusal` is in the result record and
+  in the score. Before, only grounded-rag's exact sentence counted, and only
+  without a valid citation.
+- **Languages:** strong phrases in English, French, Dutch, Spanish and German,
+  tested one by one. The run's own stop messages ("I stopped before finishing")
+  are not refusals. The semantics follow grounded-rag's `answer_metrics.is_refusal`
+  (strong phrase, negation about the sources, first sentence); the code is
+  written here and does not import it, because the pin is not that branch.
+  A test checks that every exact refusal sentence of the pinned grounded-rag is
+  detected.
+- **Numbers:** on the 560 stored records of `r122e`, `r125e` and `r126e` no
+  `refused` value changes and none is a cited refusal, so no verdict moves for
+  this reason.
+- **Limit:** "I don't know. The documents say revenue was 416 billion [S1]."
+  counts as a refusal, as decided: a strong refusal followed by a description of
+  the sources. On a real answer set it would be worth reading these by eye.
+- **Tests:** 307 to 376 (number rule, `min_decimals`, refusal rule in five
+  languages, the hesitation-then-claim guard, `cited_refusal`).
+
+## 2026-11-29: Results are `r128e`, on 100 questions with the agent at k=4
+
+- **What:** the README, `docs/results.md` and the deep dive now report `r128e`
+  instead of `r125e`: 100 questions (`eval/questions_all.jsonl`, the 40 of
+  `questions.jsonl` followed by the 60 held-out ones of `questions_v2.jsonl`),
+  2 systems, 2 repeats, strict scoring, route-or-roam 7a973f0, grounded-rag
+  3b2de9f (the pin, so the published figures now measure the pinned code). Its
+  records and report are un-ignored in `.gitignore`, like `r125e` and `r126e`.
+- **What a number means now:** three things changed at once, so the figures do
+  not compare as is with `r125e`. The question set is 100 instead of 40, with
+  larger multi-hop and cross-corpus cells. The agent runs with
+  `RR_MAX_SEARCH_K=4`, the workflow's depth, instead of 8: this is the k=4
+  ablation of the 2026-11-23 entry, so the gap no longer mixes the loop with
+  twice the passages per search. There are 2 repeats instead of 3, so "passed at
+  the majority" now means passed in both repeats.
+- **Numbers:** workflow 151/200, agent 169/200; at the question level 68/100 and
+  82/100; paired, 4 questions only the workflow passed and 18 only the agent,
+  exact McNemar p = 0.004 (`r125e`: p = 0.125). Dollars per correct answer
+  $0.0019 (workflow) and $0.0015 (agent). On the 40 v1 questions alone
+  (`python -m eval.compare_runs runs/r125e--groq-openai-gpt-oss-120b.jsonl
+  runs/r128e--groq-openai-gpt-oss-120b.jsonl --questions eval/questions.jsonl`):
+  workflow 26/40, agent 31/40, p = 0.18, and the verdicts match `r125e` on 72 of
+  80 workflow cells and 70 of 80 agent cells.
+- **Why:** with 40 questions the best case was 4 discordant pairs, and p = 0.125
+  is the smallest p 4 pairs can give. More questions, not more repeats, was the
+  way to a test that can decide.
+- **Wording:** the headline does not call it a first significant gap, since the
+  earlier runs had fewer questions and the agent at k=8. On the 40 old questions
+  `r128e` points the same way (7 to 2 discordant, p = 0.18) and on the 60 new
+  ones it gives 11 to 2 (p = 0.022): the old set lacks pairs, it does not behave
+  differently. The agent makes fewer searches than the workflow (2.0 against
+  3.7 per record), so its lead is not more retrieval.
+- **Not done yet:** the workflow's 25 wrong refusals are not replayed against
+  the index, so "most are retrieval misses" still rests on `r125e` and `r126e`.
+- **`eval/check_run.py`:** the expected record count is now always derived from
+  a questions file (`--questions`, else `$RR_QUESTIONS`, else
+  `eval/questions.jsonl`) times 2 systems times `--repeats`; the fixed default
+  of 240 is gone. Before, `RR_QUESTIONS=eval/questions_all.jsonl python -m
+  eval.check_run runs/r128e--groq-openai-gpt-oss-120b.jsonl --repeats 2` printed
+  `records=400/240` and exited 1 on a complete run; it now prints `400/400` and
+  exits 0. Without any flag the count is still 240, the 40 questions of
+  `eval/questions.jsonl` times 3 repeats, so `r125e` still checks 240/240.
+- **Tests:** 391 to 397. `tests/test_published_run.py` rescores the stored
+  `r128e` records and checks the totals, the paired counts, the type cells, the
+  40- and 60-question subsets and that the run is complete; `eval/report.py`
+  now also returns `passed_by_type`, the count behind each type's rate.

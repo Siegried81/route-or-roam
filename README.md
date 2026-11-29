@@ -4,25 +4,30 @@
 
 **Same questions, same tools, same model: when is an agent worth it?**
 
-On 40 grounded questions (Apple's FY2025 10-K and the EU AI Act), the agent
-passes more than the workflow in both runs, 99 against 85 records of 120 and
-then 95 against 88. The gap is not statistically significant, and a bad search
-caps both systems. The agent uses about 1.5 times the tokens per correct answer
-but the same dollars (about $0.002), and its slowest runs are slower: p95
-latency 25 to 29 s against 9 to 13 s.
+On 100 grounded questions (Apple's FY2025 10-K and the EU AI Act), the agent
+passes 169 of 200 records and the workflow 151. Paired by question the gap is
+significant (exact McNemar p = 0.004), and it is concentrated in multi-hop and
+cross-corpus questions. Both systems got 4 passages per search, and the agent
+even searches less (2.0 searches per record against 3.7), so the lead is not
+more retrieval: the agent writes each new query after reading what the
+previous one found. Per correct answer it uses 12% more tokens, and at Groq's
+list price about the same dollars ($0.0015 against $0.0019). Its slowest runs are slower: p95 latency 23 s against 15 s.
 
 [grounded-rag](https://github.com/Siegried81/grounded-rag) is the RAG engine,
 route-or-roam is the test bench. Retrieval, the answer prompt and the verifier
-come from grounded-rag, imported in place, never copied. CI and the Docker
-image pin it at commit 3b2de9f; the two published runs used older commits (see
-[Limits](#limits)).
+come from grounded-rag, imported in place, never copied. CI, the Docker image
+and the published run all use commit 3b2de9f.
 
 ## Workflow or agent
 
 - **Workflow** (`rr/workflow.py`): code fixes the route, at most 4 LLM calls. Pick it when cost and latency must be bounded, or when the process has to be strict and auditable.
-- **Agent** (`rr/agent.py`): a ReAct agent that chooses its tools and how often. Pick it when questions cross several sources: cross-corpus questions passed 10/18 against 4/18 in `r125e`, but 8/18 against 6/18 in `r126e`.
-- **Either way the search is the ceiling.** In `r125e` 15 of the workflow's 120 records were wrong refusals of answerable questions, and in 14 of them a source the answer needed never came back from retrieval (12 of 15 in `r126e`). Fix retrieval before choosing a design.
-- In dollars the two cost about the same per correct answer: output tokens cost four times the input, and the workflow writes about twice the output of the agent.
+- **Agent** (`rr/agent.py`): a ReAct agent that chooses its tools and how often. Pick it when questions cross several sources: cross-corpus questions passed 14/20 against 8/20, multi-hop 18/22 against 12/22.
+- **Either way the search is the ceiling.** The workflow's most common failure is a wrong refusal of an answerable question (25 of its 200 records, 12 for the agent). In the earlier run `r125e`, replaying the searches showed that in 14 of 15 such refusals a source the answer needed never came back from retrieval; that replay is not repeated on `r128e` yet. Fix retrieval before choosing a design.
+- In dollars the two cost about the same per correct answer ($0.0004 apart). The agent reads more tokens, the workflow writes about twice the output, and output costs four times the input.
+
+In short: use the agent when a question needs a second search that depends on
+what the first one found, and the workflow when cost and latency must stay
+bounded. Neither replaces fixing retrieval.
 
 ## What a correct answer costs
 
@@ -32,31 +37,34 @@ tokens and $0.60 per million output, read on
 [console.groq.com](https://console.groq.com/docs/model/openai/gpt-oss-120b) on
 23 November 2026 (the page carries no date).
 
-| run | system | pass rate | tokens per record | tokens per correct answer | dollars per correct answer |
-|---|---|---|---|---|---|
-| `r125e` | workflow | 85/120 | 3585 + 1355 | 6,974 | $0.0019 |
-| `r125e` | agent | 99/120 | 7674 + 683 | 10,130 | $0.0019 |
-| `r126e` | workflow | 88/120 | 3436 + 1287 | 6,440 | $0.0018 |
-| `r126e` | agent | 95/120 | 7528 + 691 | 10,383 | $0.0020 |
+| system | pass rate | tokens per record | tokens per correct answer | dollars per correct answer |
+|---|---|---|---|---|
+| workflow | 151/200 | 3838 + 1439 | 6,989 | $0.0019 |
+| agent | 169/200 | 5932 + 687 | 7,833 | $0.0015 |
 
 ## Where it stands
 
-40 questions × 2 systems × 3 repeats, `openai/gpt-oss-120b` on Groq, LLM cache
-off. `r125e` ran on grounded-rag 80ef892 ([report](docs/results.md)), `r126e`
-on e9535b2 ([report](runs/r126e.md)), each on one cloud machine.
+Run `r128e`: 100 questions × 2 systems × 2 repeats, `openai/gpt-oss-120b` on
+Groq, LLM cache off, both systems capped at 4 passages per search, strict
+scoring, one cloud machine ([report](docs/results.md)).
 
-| | workflow `r125e` | agent `r125e` | workflow `r126e` | agent `r126e` |
-|---|---|---|---|---|
-| passed, records | 85/120 (70.8%) | 99/120 (82.5%) | 88/120 (73.3%) | 95/120 (79.2%) |
-| passed in 2 of 3 repeats | 29/40 | 33/40 | 30/40 | 32/40 |
-| latency p50 / p95 (s) | 4.7 / 9.2 | 5.1 / 28.7 | 3.9 / 13.5 | 4.6 / 25.4 |
+| | workflow | agent |
+|---|---|---|
+| passed, records | 151/200 (75.5%) | 169/200 (84.5%) |
+| passed in both repeats | 68/100 | 82/100 |
+| multi-hop, records | 28/44 | 37/44 |
+| cross-corpus, records | 21/40 | 29/40 |
+| wrong refusals, records | 25 | 12 |
+| latency p50 / p95 (s) | 5.0 / 15.2 | 4.2 / 23.4 |
 
-The difference is not significant. Paired on the 40 questions, exact McNemar:
-`r125e` p = 0.125 (4 questions only the agent passed, none the other way, the
-smallest p that 4 discordant pairs can give), `r126e` p = 0.625. The runs need
-more questions. The ablation that caps the agent's search at k=4, like the
-workflow's (`RR_MAX_SEARCH_K=4`), is not run yet (about 1 million Groq tokens),
-so part of the gap may be search depth, not autonomy. More in
+Paired on the 100 questions, 18 passed only with the agent and 4 only with the
+workflow: exact McNemar p = 0.004. The earlier 40-question runs could not show
+a gap this size (`r125e` p = 0.125, `r126e` p = 0.625, with the agent at 8
+passages per search). On the 40 old questions alone `r128e` points the same way
+(7 questions only the agent passed, 2 only the workflow) but p = 0.18: too few
+pairs to decide. Here the agent asks for 5 to 20 passages and gets 4
+(`RR_MAX_SEARCH_K=4`), the cap the workflow has, so a wider window per search
+is no longer part of the gap. More in
 [docs/technical_deep_dive.md](docs/technical_deep_dive.md#9-results).
 
 ## Stack
@@ -88,7 +96,7 @@ python -m uvicorn api.main:app --port 8001      # React UI backend
 cd web && npm install && npm run dev            # http://localhost:5181
 python -m streamlit run app.py                  # Streamlit alternative, port 8501
 
-python -m pytest -q                             # 307 tests, offline
+python -m pytest -q                             # 397 tests, offline
 ```
 
 An eval run, its resume, its check and its report: [docs/running_an_eval.md](docs/running_an_eval.md).
@@ -107,7 +115,8 @@ in [docs/agent_sandboxing.md](docs/agent_sandboxing.md).
 
 ## Limits
 
-- Three repeats of 40 questions on one model, 3 to 10 questions per type. The 120 records of a system are 40 questions asked three times, not 120 independent draws; on the 40 questions the 95% interval is 57-84% (workflow) and 68-91% (agent) in `r125e`.
+- Two repeats of 100 questions on one model, 9 to 22 questions per type. The 200 records of a system are 100 questions asked twice, not 200 independent draws; on the 100 questions the 95% interval is 58-76% (workflow) and 73-88% (agent). `docs/results.md` prints the narrower interval over records (69-81% and 79-89%), which treats the 200 records as independent.
+- 60 of the 100 questions (`eval/questions_v2.jsonl`) were written and reviewed before the run and never used to tune prompts or retrieval. On the 40 older ones alone the gap is not significant: workflow 26/40, agent 31/40, p = 0.18.
 - Wrong refusals are mostly retrieval misses: one short chunk (Article 113) holds the AI Act's application dates and rarely ranks. Both systems share that retrieval.
-- Runs differ in grounded-rag version (`r125e` 80ef892, `r126e` e9535b2), and neither is the pin, 3b2de9f. Between 80ef892 and the pin the verifier reads negations and thousands separators more strictly; between the previous pin (3b09461) and 3b2de9f the chunks of both corpora are identical. Nothing has been rerun on the pin, so the published figures are not a measure of the pinned code. New runs record their versions in each record. Earlier runs (`r120e` to `r124e`) are not comparable ([decisions](docs/decisions.md)).
+- `r128e` is not comparable as is with `r125e` and `r126e` (100 questions instead of 40, the agent at 4 passages per search instead of 8, 2 repeats instead of 3, older grounded-rag commits). Each record carries the code and corpus versions it ran on ([decisions](docs/decisions.md)).
 - Latency mostly measures free-tier rate-limit waits. Scoring is string and number matching; the opt-in LLM judge (`eval/judge.py`) has not been run on the published records. The verifier is lexical.

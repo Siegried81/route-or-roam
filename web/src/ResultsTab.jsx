@@ -144,7 +144,7 @@ export default function ResultsTab({ active = true }) {
               </div>
               <p className="hint">
                 Bold = the better of the two values, which is not by itself a significant difference
-                (see the paired test above). Success: every key fact present (numbers ±1%), cited when
+                (see the paired test above). Success: every key fact present (numbers at the precision the answer shows), cited when
                 answering, refusal exactly when expected, no forbidden string (eval/score.py).
                 "± n/a" = a single repeat, so no run-to-run spread is observable.
               </p>

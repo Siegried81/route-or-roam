@@ -190,6 +190,7 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
             "overall": spread(mean_spread(overall)),
             "by_type": {t: spread(mean_spread(by_type[t])) for t in TYPE_ORDER if t in by_type},
             "n_by_type": {t: sum(len(v) for v in by_type[t].values()) for t in TYPE_ORDER if t in by_type},
+            "passed_by_type": {t: sum(sum(v) for v in by_type[t].values()) for t in TYPE_ORDER if t in by_type},
             "llm_calls": _avg([r.get("llm_calls") for r, _, _ in items]),
             "tokens_in": _avg([r.get("tokens_in") for r, _, _ in items]),
             "tokens_out": _avg([r.get("tokens_out") for r, _, _ in items]),
@@ -264,7 +265,7 @@ def _num(v, fmt: str = "{:.1f}") -> str:
 def render_markdown(agg: dict, runs_name: str, png_note: str) -> str:
     """Build the results.md text: one table per system plus a by-type comparison."""
     lines = [f"# Results: `{runs_name}`", "",
-             "Success = all key facts present (numbers ±1%), cited when answering, refusal exactly "
+             "Success = all key facts present (numbers at the precision the answer shows, and the decimals a question asks for), cited when answering, refusal exactly "
              "when expected, no forbidden string. Full definition: `eval/score.py`. "
              "Rates are mean ± sample std across repeats (n/a with one repeat); the 95% "
              "interval is a Wilson interval over all scored records (`eval/stats.py`).", ""]

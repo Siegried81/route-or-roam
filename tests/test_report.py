@@ -66,6 +66,7 @@ def test_aggregate_metrics():
     assert ag["p50_latency"] == 6.0 and ag["p95_latency"] == 8.0
     assert dict(ag["top_tags"]) == {"loop_or_budget": 1, "wrong_number": 1}
     assert (wf["passed"], wf["n"]) == (3, 4) and wf["n_by_type"] == {"single_hop": 2, "injection": 2}
+    assert wf["passed_by_type"] == {"single_hop": 2, "injection": 1}
     assert wf["wilson"][0] < 0.75 < wf["wilson"][1]
 
 
@@ -90,6 +91,7 @@ def test_paraphrase_set_matches_its_originals():
     for q in paraphrases:
         src = originals[q["paraphrase_of"] or q["id"]]
         same = ("type", "gold_sources", "key_facts", "expect_refusal", "forbidden_strings")
+        assert q.get("min_decimals") == src.get("min_decimals"), q["id"]
         assert all(q[k] == src[k] for k in same), q["id"]
         assert (q["question"] == src["question"]) == (q["paraphrase_of"] is None)
 
