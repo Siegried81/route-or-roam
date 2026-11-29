@@ -190,6 +190,7 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
             "overall": spread(mean_spread(overall)),
             "by_type": {t: spread(mean_spread(by_type[t])) for t in TYPE_ORDER if t in by_type},
             "n_by_type": {t: sum(len(v) for v in by_type[t].values()) for t in TYPE_ORDER if t in by_type},
+            "passed_by_type": {t: sum(sum(v) for v in by_type[t].values()) for t in TYPE_ORDER if t in by_type},
             "llm_calls": _avg([r.get("llm_calls") for r, _, _ in items]),
             "tokens_in": _avg([r.get("tokens_in") for r, _, _ in items]),
             "tokens_out": _avg([r.get("tokens_out") for r, _, _ in items]),

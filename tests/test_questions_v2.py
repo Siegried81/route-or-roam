@@ -171,7 +171,20 @@ def test_check_run_expected_follows_the_questions_file(tmp_path):
     assert check_run.main([str(f), "--questions", str(q), "--repeats", "2"]) == 0
     assert check_run.main([str(f), "--questions", str(q), "--repeats", "3"]) == 1
     assert check_run.main([str(f), "--questions", str(q), "--expected", "12"]) == 0  # --expected wins
-    assert check_run.main([str(f)]) == 1  # default stays 240
+    assert check_run.main([str(f)]) == 1  # default file: eval/questions.jsonl, 40 questions
+
+
+def test_check_run_default_follows_the_eval_questions_file(tmp_path, monkeypatch):
+    """Without --questions the count comes from the file the eval tools use, not a fixed 240."""
+    rows = [{"system": s, "qid": f"q{i}", "repeat": r, "provider": "groq"}
+            for s in ("workflow", "agent") for i in range(3) for r in range(2)]
+    f = tmp_path / "r.jsonl"
+    f.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    q = tmp_path / "q.jsonl"
+    q.write_text("\n".join(json.dumps({"id": f"q{i}"}) for i in range(3)), encoding="utf-8")
+    monkeypatch.setattr(check_run, "QUESTIONS_PATH", q)  # what $RR_QUESTIONS sets at import
+    assert check_run.main([str(f), "--repeats", "2"]) == 0
+    assert check_run.main([str(f)]) == 1  # 3 repeats expected, 2 stored
 
 
 def test_locate_gold_takes_a_questions_file(capsys):

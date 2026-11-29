@@ -16,24 +16,27 @@ python -m eval.run_compare --run-id r1 --repeats 3 --models openai/gpt-oss-120b 
 python -m eval.run_compare --run-id r1 --repeats 3 --models openai/gpt-oss-120b --workers 3
 ```
 
-**Search-depth ablation.** Same command with the agent only and the workflow's
-depth, on the same pin as the run it is compared with:
+These defaults run `eval/questions.jsonl` (40 questions) with the agent at
+its default depth of 8 passages per search.
+
+**The published run.** `r128e` used the 100-question file, 2 repeats and the
+workflow's depth for the agent too, so both systems read 4 passages per search:
 
 ```bash
-RR_MAX_SEARCH_K=4 python -m eval.run_compare --run-id r2 --repeats 3 --systems agent --models openai/gpt-oss-120b
-python -m eval.check_run runs/r2--groq-openai-gpt-oss-120b.jsonl --expected 120
+RR_MAX_SEARCH_K=4 python -m eval.run_compare --run-id r128e --questions eval/questions_all.jsonl --repeats 2 --models openai/gpt-oss-120b --workers 3
+python -m eval.check_run runs/r128e--groq-openai-gpt-oss-120b.jsonl --questions eval/questions_all.jsonl --repeats 2   # 400 records
 ```
 
 **Resume.** Reuse the run id. Records already in `runs/r1--groq-openai-gpt-oss-120b.jsonl` are skipped,
 so an interrupted run picks up where it stopped. A call that fails after its
 retries goes to `runs/dead_letter.jsonl` and is retried on the next launch.
 
-**Check.** The run is finished only when the file holds 240 records (40
-questions x 2 systems x 3 repeats), no (system, question, repeat) twice, and
+**Check.** The run is finished only when the file holds every expected
+record (240 for the defaults: 40 questions x 2 systems x 3 repeats), no (system, question, repeat) twice, and
 every record came from Groq:
 
 ```bash
-python -m eval.check_run runs/r1--groq-openai-gpt-oss-120b.jsonl   # exit 0 only if complete; --expected N for another size
+python -m eval.check_run runs/r1--groq-openai-gpt-oss-120b.jsonl   # exit 0 only if complete; the count follows --questions (or $RR_QUESTIONS) and --repeats
 ```
 
 **Provenance.** Every record carries `code_sha` and `code_dirty` (route-or-roam,

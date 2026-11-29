@@ -6,7 +6,7 @@ still spent its tokens, so the price of one good answer is the price of a
 record over the share of records that pass. Infrastructure errors are left out
 as in the report.
 
-    python -m eval.cost runs/r125e--*.jsonl runs/r126e--*.jsonl [--price-in 0.15 --price-out 0.60]
+    python -m eval.cost runs/r128e--*.jsonl [--price-in 0.15 --price-out 0.60]
 
 Prices are dollars per million tokens and are never defaulted here: pass the
 current ones from the provider's pricing page.

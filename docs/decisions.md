@@ -394,3 +394,50 @@ behind them is old.
   the sources. On a real answer set it would be worth reading these by eye.
 - **Tests:** 307 to 376 (number rule, `min_decimals`, refusal rule in five
   languages, the hesitation-then-claim guard, `cited_refusal`).
+
+## 2026-11-29: Results are `r128e`, on 100 questions with the agent at k=4
+
+- **What:** the README, `docs/results.md` and the deep dive now report `r128e`
+  instead of `r125e`: 100 questions (`eval/questions_all.jsonl`, the 40 of
+  `questions.jsonl` followed by the 60 held-out ones of `questions_v2.jsonl`),
+  2 systems, 2 repeats, strict scoring, route-or-roam 7a973f0, grounded-rag
+  3b2de9f (the pin, so the published figures now measure the pinned code). Its
+  records and report are un-ignored in `.gitignore`, like `r125e` and `r126e`.
+- **What a number means now:** three things changed at once, so the figures do
+  not compare as is with `r125e`. The question set is 100 instead of 40, with
+  larger multi-hop and cross-corpus cells. The agent runs with
+  `RR_MAX_SEARCH_K=4`, the workflow's depth, instead of 8: this is the k=4
+  ablation of the 2026-11-23 entry, so the gap no longer mixes the loop with
+  twice the passages per search. There are 2 repeats instead of 3, so "passed at
+  the majority" now means passed in both repeats.
+- **Numbers:** workflow 151/200, agent 169/200; at the question level 68/100 and
+  82/100; paired, 4 questions only the workflow passed and 18 only the agent,
+  exact McNemar p = 0.004 (`r125e`: p = 0.125). Dollars per correct answer
+  $0.0019 (workflow) and $0.0015 (agent). On the 40 v1 questions alone
+  (`python -m eval.compare_runs runs/r125e--groq-openai-gpt-oss-120b.jsonl
+  runs/r128e--groq-openai-gpt-oss-120b.jsonl --questions eval/questions.jsonl`):
+  workflow 26/40, agent 31/40, p = 0.18, and the verdicts match `r125e` on 72 of
+  80 workflow cells and 70 of 80 agent cells.
+- **Why:** with 40 questions the best case was 4 discordant pairs, and p = 0.125
+  is the smallest p 4 pairs can give. More questions, not more repeats, was the
+  way to a test that can decide.
+- **Wording:** the headline does not call it a first significant gap, since the
+  earlier runs had fewer questions and the agent at k=8. On the 40 old questions
+  `r128e` points the same way (7 to 2 discordant, p = 0.18) and on the 60 new
+  ones it gives 11 to 2 (p = 0.022): the old set lacks pairs, it does not behave
+  differently. The agent makes fewer searches than the workflow (2.0 against
+  3.7 per record), so its lead is not more retrieval.
+- **Not done yet:** the workflow's 25 wrong refusals are not replayed against
+  the index, so "most are retrieval misses" still rests on `r125e` and `r126e`.
+- **`eval/check_run.py`:** the expected record count is now always derived from
+  a questions file (`--questions`, else `$RR_QUESTIONS`, else
+  `eval/questions.jsonl`) times 2 systems times `--repeats`; the fixed default
+  of 240 is gone. Before, `RR_QUESTIONS=eval/questions_all.jsonl python -m
+  eval.check_run runs/r128e--groq-openai-gpt-oss-120b.jsonl --repeats 2` printed
+  `records=400/240` and exited 1 on a complete run; it now prints `400/400` and
+  exits 0. Without any flag the count is still 240, the 40 questions of
+  `eval/questions.jsonl` times 3 repeats, so `r125e` still checks 240/240.
+- **Tests:** 391 to 397. `tests/test_published_run.py` rescores the stored
+  `r128e` records and checks the totals, the paired counts, the type cells, the
+  40- and 60-question subsets and that the run is complete; `eval/report.py`
+  now also returns `passed_by_type`, the count behind each type's rate.
