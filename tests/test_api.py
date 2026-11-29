@@ -392,6 +392,15 @@ def test_with_a_token_the_header_decides(client, monkeypatch, tmp_path):
     assert done["decided_by"] == "token" and done["status"] == "done"
 
 
+def test_results_score_a_question_outside_the_default_file(client, runs_dir):
+    # sh11 is in questions_v2.jsonl only: a 100-question run must not lose it.
+    rec = _rec("agent", "sh11", "Fifteen days [S1].", ["S1"])
+    with (runs_dir / "v2.jsonl").open("w", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec) + "\n")
+    body = client.get("/api/results", params={"run": "v2.jsonl"}).json()
+    assert body["unknown_qids"] == 0 and body["systems"]["agent"]["n"] == 1
+
+
 def test_results_leave_out_a_stored_rate_limit_error(client, runs_dir):
     # Same rule as eval.report: a quota error is not an answer, so the Results
     # tab must not score it as the system's failure.

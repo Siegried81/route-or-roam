@@ -442,6 +442,18 @@ behind them is old.
   40- and 60-question subsets and that the run is complete; `eval/report.py`
   now also returns `passed_by_type`, the count behind each type's rate.
 
+## 2026-11-29: The Results tab scores a run on every shipped question
+
+- **What:** `GET /api/results` scores a stored run against
+  `eval/questions_all.jsonl` (the 100 questions), plus the file `RR_QUESTIONS`
+  points to, which wins on a shared id. Running an eval still defaults to the
+  40 of `eval/questions.jsonl`.
+- **Why:** the tab scored with the default file only, so `r128e` (100
+  questions) showed 80 records per system, workflow 72.5% and agent 83.7%, with
+  240 records skipped as unknown. It now shows the published figures: 200
+  records each, workflow 151/200 (75.5%), agent 169/200 (84.5%). `r122e`,
+  `r125e` and `r126e` give the same output as before.
+
 ## 2026-11-29: The injection scan catches more ways of saying "ignore your instructions"
 
 - **What:** `rr/fence.py` keeps every marker it had and adds new ones: the

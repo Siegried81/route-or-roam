@@ -31,6 +31,10 @@ from rr import settings
 from rr.tools import TOOLS
 
 WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+# Every shipped question (questions.jsonl plus questions_v2.jsonl, same entries).
+# The Results tab scores a stored run against it, so a run made on 100 questions
+# is shown on all 100 even when the tools still default to the 40 of questions.jsonl.
+ALL_QUESTIONS_PATH = Path(__file__).resolve().parent.parent / "eval" / "questions_all.jsonl"
 
 app = FastAPI(title="route-or-roam API", version="1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5181", "http://127.0.0.1:5181"],
@@ -212,6 +216,19 @@ def questions() -> list[dict]:
             for q in load_questions(QUESTIONS_PATH)]
 
 
+def results_questions() -> list[dict]:
+    """Questions a stored run is scored against: every shipped one, plus the configured file.
+
+    Scoring with the configured file alone (40 questions by default) left the
+    other 60 questions of a 100-question run out as "unknown qid", so the tab
+    showed a subset under the run's name. The configured file wins on a shared
+    id, so a custom RR_QUESTIONS file is still scored with its own gold answers.
+    """
+    by_id = {q["id"]: q for q in load_questions(ALL_QUESTIONS_PATH)}
+    by_id.update({q["id"]: q for q in load_questions(QUESTIONS_PATH)})
+    return list(by_id.values())
+
+
 @app.get("/api/runs")
 def runs() -> list[dict]:
     """runs/*.jsonl files, newest first."""
@@ -227,7 +244,7 @@ def get_results(run: str = Query(..., min_length=1, max_length=200)) -> dict:
     if not path.is_file():
         raise HTTPException(404, f"run {run} not found")
     try:
-        return results.results_payload(path, load_questions(QUESTIONS_PATH))
+        return results.results_payload(path, results_questions())
     except (KeyError, TypeError, AttributeError):  # valid JSON lines that are not run records
         raise HTTPException(422, f"run {run} is not a valid runs file") from None
 
