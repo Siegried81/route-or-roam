@@ -64,6 +64,10 @@ COPY --chown=app:app app.py cli.py ./
 # The published runs, for the Results tab (.dockerignore keeps the rest out).
 # docker compose mounts ./runs over this directory, so locally every run shows.
 COPY --chown=app:app runs/ ./runs/
+# One mtime for all of them: a git checkout writes them milliseconds apart, so
+# without this the newest file, not the latest run id, would open the tab
+# (list_runs breaks equal mtimes by name).
+RUN now="$(date +%s)" && find /app/runs -name '*.jsonl' -exec touch -d "@${now}" {} +
 COPY --chown=app:app docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY --from=web --chown=app:app /web/dist ./web/dist
 
