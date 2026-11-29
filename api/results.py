@@ -40,7 +40,12 @@ def safe_run_path(runs_dir: Path, name: str) -> Path | None:
 
 
 def list_runs(runs_dir: Path) -> list[dict]:
-    """Every runs/*.jsonl file with its size, modification time and complete-line count."""
+    """Every runs/*.jsonl file with its size, modification time and complete-line count.
+
+    Newest first. Files copied into the Docker image all share the build time,
+    so the name breaks the tie: run ids grow (r126e, r128e), and the latest
+    published run is the one the Results tab opens on.
+    """
     out = []
     for path in runs_dir.glob("*.jsonl"):
         if not is_run_file(path.name):
@@ -52,7 +57,7 @@ def list_runs(runs_dir: Path) -> list[dict]:
             continue
         out.append({"name": path.name, "bytes": st.st_size, "modified": st.st_mtime,
                     "records": records})
-    return sorted(out, key=lambda r: r["modified"], reverse=True)
+    return sorted(out, key=lambda r: (r["modified"], r["name"]), reverse=True)
 
 
 def _ms(triple) -> dict:

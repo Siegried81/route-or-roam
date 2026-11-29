@@ -6,6 +6,7 @@ records checked here are the ones the UI would receive.
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -275,6 +276,18 @@ def runs_dir(tmp_path, monkeypatch):
 def test_runs_list(client, runs_dir):
     runs = client.get("/api/runs").json()
     assert [r["name"] for r in runs] == ["live.jsonl"] and runs[0]["records"] == 5
+
+
+def test_runs_with_the_same_mtime_list_the_latest_run_id_first(client, runs_dir):
+    # In the Docker image every shipped run has the build time as its mtime.
+    live = runs_dir / "live.jsonl"
+    for name in ("r126e.jsonl", "r128e.jsonl", "r125e.jsonl"):
+        (runs_dir / name).write_bytes(live.read_bytes())
+    stamp = live.stat().st_mtime
+    for path in runs_dir.glob("*.jsonl"):
+        os.utime(path, (stamp, stamp))
+    names = [r["name"] for r in client.get("/api/runs").json()]
+    assert names == ["r128e.jsonl", "r126e.jsonl", "r125e.jsonl", "live.jsonl"]
 
 
 def test_judge_and_dead_letter_files_are_not_listed_or_scored_as_runs(client, runs_dir):
