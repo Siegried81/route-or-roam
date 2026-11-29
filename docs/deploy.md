@@ -71,7 +71,10 @@ there, so it sets `EMBED_PROVIDER=hosted` and `RR_INGEST_ON_START=1`, which
 builds the indexes on every start with the hosted embedder named in the
 dashboard (`HOSTED_EMBED_BASE_URL`, `HOSTED_EMBED_MODEL`,
 `HOSTED_EMBED_API_KEY`), plus `GROQ_API_KEY`. `RR_APPROVE_TOKEN` is generated
-by Render and typed once into the approval dialog. CI builds and smoke-tests
+by Render and typed once into the approval dialog. Render has no runs
+volume, so the image carries the published runs (the `!runs/*.jsonl` lines of
+`.gitignore`, repeated in `.dockerignore`) and the Results tab opens on the
+latest one. CI builds and smoke-tests
 this image; the Render deploy itself is not exercised, so the first deploy is
 its test.
 

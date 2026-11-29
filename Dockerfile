@@ -61,6 +61,9 @@ COPY --chown=app:app rr/ ./rr/
 COPY --chown=app:app api/ ./api/
 COPY --chown=app:app eval/ ./eval/
 COPY --chown=app:app app.py cli.py ./
+# The published runs, for the Results tab (.dockerignore keeps the rest out).
+# docker compose mounts ./runs over this directory, so locally every run shows.
+COPY --chown=app:app runs/ ./runs/
 COPY --chown=app:app docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY --from=web --chown=app:app /web/dist ./web/dist
 

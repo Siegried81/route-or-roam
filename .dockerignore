@@ -5,7 +5,14 @@
 .venv/
 venv/
 reports/
-runs/
+# Local runs stay out; the published ones the README cites ship, so the
+# Results tab has something to show on Render, which has no runs volume.
+# Keep these lines in step with the !runs/*.jsonl lines of .gitignore.
+runs/*
+!runs/r128e--groq-openai-gpt-oss-120b.jsonl
+!runs/r125e--groq-openai-gpt-oss-120b.jsonl
+!runs/r126e--groq-openai-gpt-oss-120b.jsonl
+!runs/r122e--groq-openai-gpt-oss-120b.jsonl
 *.sqlite
 .grounded-rag/
 **/__pycache__/

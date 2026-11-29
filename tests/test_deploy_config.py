@@ -111,3 +111,18 @@ def test_ci_workflow_covers_tests_web_and_docker():
     assert {"tests", "web", "docker"} <= jobs.keys()
     steps = " ".join(str(step) for step in jobs["tests"]["steps"])
     assert "grounded-rag" in steps, "the tests need grounded-rag checked out next to the repo"
+
+
+def _reincluded_runs(name: str) -> set[str]:
+    """The `!runs/*.jsonl` lines of an ignore file: the runs it lets through."""
+    lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+    return {line[1:] for line in lines if line.startswith("!runs/") and line.endswith(".jsonl")}
+
+
+def test_image_ships_the_published_runs():
+    """Render has no runs volume: the Results tab shows only the runs baked into the image."""
+    published = _reincluded_runs(".gitignore")
+    assert published, ".gitignore should keep the cited runs in the repository"
+    assert _reincluded_runs(".dockerignore") == published
+    assert all((ROOT / run).is_file() for run in published)
+    assert "COPY --chown=app:app runs/ ./runs/" in _dockerfile()
