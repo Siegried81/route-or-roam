@@ -126,3 +126,5 @@ def test_image_ships_the_published_runs():
     assert _reincluded_runs(".dockerignore") == published
     assert all((ROOT / run).is_file() for run in published)
     assert "COPY --chown=app:app runs/ ./runs/" in _dockerfile()
+    # equal mtimes, so list_runs orders them by name and opens on the latest run
+    assert re.search(r"find /app/runs -name '\*\.jsonl' -exec touch -d \"@\$\{now\}\"", _dockerfile())
