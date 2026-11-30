@@ -478,3 +478,13 @@ behind them is old.
   43, and neither flags any of the 21. The 336 files in grounded-rag's `data/`
   give 0 flags, and each of the 18 injected passages in `eval/*.jsonl` gets
   the same flag as before, so the published `injection_flags` do not change.
+
+## 2026-11-30: The Ask picker lists all 100 questions
+
+- **What:** `GET /api/questions` returns the same questions as the Results
+  tab (`all_questions()` in `api/main.py`): the 100 of
+  `eval/questions_all.jsonl`, plus the file `RR_QUESTIONS` points to, which
+  wins on a shared id. Running an eval still defaults to the 40.
+- **Why:** the picker listed only the 40 of `eval/questions.jsonl`, so 60 of
+  the questions behind the published `r128e` run could not be asked from the
+  UI.

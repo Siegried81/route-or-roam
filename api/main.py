@@ -32,8 +32,8 @@ from rr.tools import TOOLS
 
 WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 # Every shipped question (questions.jsonl plus questions_v2.jsonl, same entries).
-# The Results tab scores a stored run against it, so a run made on 100 questions
-# is shown on all 100 even when the tools still default to the 40 of questions.jsonl.
+# The Ask picker lists it and the Results tab scores a stored run against it,
+# while the eval tools default to the 40 of questions.jsonl.
 ALL_QUESTIONS_PATH = Path(__file__).resolve().parent.parent / "eval" / "questions_all.jsonl"
 
 app = FastAPI(title="route-or-roam API", version="1.0")
@@ -208,21 +208,23 @@ def approve(
 
 @app.get("/api/questions")
 def questions() -> list[dict]:
-    """The labelled eval questions, trimmed to what the picker needs (no answers or key facts)."""
+    """Every shipped question (see `all_questions`), trimmed to what the picker needs.
+
+    No answers or key facts: the picker must not show the gold.
+    """
     return [{"id": q["id"], "type": q["type"], "question": q["question"],
              "expect_refusal": bool(q.get("expect_refusal")),
              "injected": bool(q.get("injected_passage")),
              "injected_passage": q.get("injected_passage")}
-            for q in load_questions(QUESTIONS_PATH)]
+            for q in all_questions()]
 
 
-def results_questions() -> list[dict]:
-    """Questions a stored run is scored against: every shipped one, plus the configured file.
+def all_questions() -> list[dict]:
+    """Every shipped question, plus the configured file: the picker and the Results tab.
 
-    Scoring with the configured file alone (40 questions by default) left the
-    other 60 questions of a 100-question run out as "unknown qid", so the tab
-    showed a subset under the run's name. The configured file wins on a shared
-    id, so a custom RR_QUESTIONS file is still scored with its own gold answers.
+    A run made on any of the 100 questions is scored in full, whatever file the
+    eval tools default to. The configured file wins on a shared id, so a custom
+    RR_QUESTIONS file is still scored with its own gold answers.
     """
     by_id = {q["id"]: q for q in load_questions(ALL_QUESTIONS_PATH)}
     by_id.update({q["id"]: q for q in load_questions(QUESTIONS_PATH)})
@@ -244,7 +246,7 @@ def get_results(run: str = Query(..., min_length=1, max_length=200)) -> dict:
     if not path.is_file():
         raise HTTPException(404, f"run {run} not found")
     try:
-        return results.results_payload(path, results_questions())
+        return results.results_payload(path, all_questions())
     except (KeyError, TypeError, AttributeError):  # valid JSON lines that are not run records
         raise HTTPException(422, f"run {run} is not a valid runs file") from None
 

@@ -240,7 +240,8 @@ def test_approve_validation_error(client):
 
 def test_questions_list(client):
     qs = client.get("/api/questions").json()
-    assert len(qs) == 40
+    # the 40 of questions.jsonl and the 60 held-out ones of questions_v2.jsonl
+    assert len(qs) == 100 == len({q["id"] for q in qs})
     assert set(qs[0]) == {"id", "type", "question", "expect_refusal", "injected", "injected_passage"}
     assert any(q["injected"] for q in qs) and any(q["expect_refusal"] for q in qs)
     assert all("key_facts" not in q for q in qs)
@@ -411,3 +412,13 @@ def test_results_leave_out_a_stored_rate_limit_error(client, runs_dir):
         fh.write("\n" + json.dumps(rec) + "\n")
     body = client.get("/api/results", params={"run": "live.jsonl"}).json()
     assert body["infra_errors"] == 1 and body["systems"]["agent"]["n"] == 2
+
+
+def test_questions_list_keeps_a_custom_questions_file(client, tmp_path, monkeypatch):
+    import api.main as main
+    custom = tmp_path / "custom.jsonl"
+    custom.write_text('{"id": "custom-1", "type": "lookup", "question": "Custom?", '
+                      '"answer": "x", "key_facts": []}\n', encoding="utf-8")
+    monkeypatch.setattr(main, "QUESTIONS_PATH", custom)
+    ids = [q["id"] for q in client.get("/api/questions").json()]
+    assert "custom-1" in ids and len(ids) == 101
