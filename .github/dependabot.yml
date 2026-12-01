@@ -51,11 +51,14 @@ updates:
       docker-majors:
         patterns: ["*"]
         update-types: [major]
-    # python:3.15-slim has no zstandard wheel (pulled in by langsmith), so the
-    # image build fails there; 3.13 and 3.14 have one. Dependabot reads a move
-    # to a newer Python as a minor bump and would put it in the routine group.
-    # A Python bump also needs requirements.lock regenerated for that version.
-    # Remove this once zstandard publishes a wheel for 3.15.
+    # The image stays on the Python that CI tests and requirements.lock is
+    # compiled for (3.12). Dependabot reads a move to a newer Python as a minor
+    # bump and would merge it in the routine group, so the image would run a
+    # version no test covers. Patch releases of 3.12 still come through. Moving
+    # to a newer Python means the Dockerfile, the CI python-version and the lock
+    # (its --python-version) together, in one PR; tests/test_deploy_config.py
+    # fails if they disagree. Check zstandard (pulled in by langsmith) has a
+    # wheel for the target version (3.15 has none).
     ignore:
       - dependency-name: python
-        versions: [">=3.15"]
+        versions: [">=3.13"]

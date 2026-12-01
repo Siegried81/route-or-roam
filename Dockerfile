@@ -23,7 +23,7 @@ COPY web/ ./
 RUN npm run build
 
 # --- 2. Python runtime ------------------------------------------------------
-FROM python:3.14-slim
+FROM python:3.12-slim
 
 ARG GROUNDED_RAG_REPO=https://github.com/Siegried81/grounded-rag
 ARG GROUNDED_RAG_REF=3b2de9faa11963c770255e670e098a49fc2823fa
