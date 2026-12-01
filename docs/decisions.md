@@ -488,3 +488,33 @@ behind them is old.
 - **Why:** the picker listed only the 40 of `eval/questions.jsonl`, so 60 of
   the questions behind the published `r128e` run could not be asked from the
   UI.
+
+## 2026-12-01: The lock is checked against every set of floors
+
+- **What:** `requirements.lock` is compiled with `-c requirements-dev.txt`.
+  `tests/test_deploy_config.py` now checks it against three sets of floors:
+  `requirements.txt` (as before), `requirements-dev.txt` (every package except
+  the test-only ones in `TEST_ONLY`) and grounded-rag's `requirements.txt`, read
+  with `git show` at `GROUNDED_RAG_REF`. It also checks the lock header still
+  has the `-c` flag. The grounded-rag test skips locally when that commit isn't
+  available, and fails on CI.
+- **Why:** Dependabot PR #73 raised the floors without touching the lock. CI
+  failed on `langgraph==1.2.20` against `langgraph>=1.2.24`. The old test caught
+  that one. Behind it sat `pyyaml==6.0.3` against `pyyaml>=6.0.4` and
+  `httpx==0.28.1` against `httpx>=0.29.0` from `requirements-dev.txt`, which no
+  test checked. Both are langchain-core dependencies, so they're in the lock.
+- **Side effects:** pytest, iniconfig, pluggy and pygments left the lock. They
+  came in through grounded-rag's `requirements.txt`, which no longer lists
+  pytest at the pinned commit `3b2de9f`. The image no longer ships pytest, and
+  nothing runs it there. CI installs it from `requirements-dev.txt`
+  (`pytest>=9.2.0`), so CI gets the newest pytest, not a pinned one. The old
+  lock was also stale against `3b2de9f`: it held `pypdf==7.0.0` while
+  grounded-rag asks for `pypdf>=7.1.1`. The new lock has pypdf 7.2.0, the
+  Dependabot floors (fastapi 0.165.0, numpy 2.5.5, pydantic 2.14.4) and
+  langgraph-prebuilt 1.1.3, pulled in by langgraph 1.2.24.
+- **Numbers:** 465 tests before, 467 after, all passing on Python 3.12 with
+  grounded-rag at `3b2de9f`. With a grounded-rag copy that isn't a git checkout:
+  466 passed and 1 skipped locally, 1 failure on CI. No published result is
+  recomputed. A new ingest in the image uses pypdf 7.2.0, which may extract PDF
+  text a little differently from the version the published runs were indexed
+  with, so re-run the eval before comparing a fresh run with `r128e`.

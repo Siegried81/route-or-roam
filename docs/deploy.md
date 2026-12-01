@@ -30,9 +30,29 @@ corpora, `RR_INGEST_ON_START` on Render, no secret value committed.
 Python versions: `requirements.txt` holds the supported floors,
 `requirements.lock` the exact versions the image ships (grounded-rag's
 requirements and this project's, resolved together for Python 3.12 on Linux),
-and `requirements-dev.txt` the test tools. After a floor changes, regenerate
-the lock with the command at its top; `tests/test_deploy_config.py` fails
-until the lock satisfies every floor.
+and `requirements-dev.txt` the test tools.
+
+The lock has to satisfy three sets of floors: `requirements.txt`,
+`requirements-dev.txt` and grounded-rag's `requirements.txt` at the commit the
+image pins. `tests/test_deploy_config.py` checks all three. Dependabot raises
+the floors but never touches the lock, so after its pip PR, regenerate the lock
+on that branch with the command below.
+
+It's compiled with `-c requirements-dev.txt` because httpx and pyyaml are both
+test tools and runtime dependencies of langchain-core. CI installs the lock and
+the dev file in one pip call, so a dev floor above the locked version breaks
+that call. A constraint only raises what's already in the graph, so pytest
+stays out of the image. Since `requirements-dev.txt` starts with
+`-r requirements.txt`, that file counts as a constraint too: that's the
+`-c requirements.txt` in the lock's `via` comments.
+
+```bash
+# from route-or-roam/, with grounded-rag next to it at the commit the image pins
+# (this leaves ../grounded-rag on a detached HEAD: switch back to your branch after)
+git -C ../grounded-rag checkout "$(sed -n 's/^ *GROUNDED_RAG_REF: *//p' .github/workflows/ci.yml)"
+uv pip compile ../grounded-rag/requirements.txt requirements.txt -c requirements-dev.txt \
+  --python-version 3.12 --python-platform x86_64-manylinux_2_28 -o requirements.lock
+```
 
 ## Docker
 
