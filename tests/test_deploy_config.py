@@ -73,6 +73,28 @@ def test_image_and_ci_use_the_same_grounded_rag_commit():
     assert docker_ref == ci_ref and re.fullmatch(r"[0-9a-f]{40}", docker_ref)
 
 
+def test_image_ci_and_lock_use_one_python():
+    """The image, the CI tests and the lock target the same Python minor version.
+
+    Otherwise the image runs an interpreter that no test covers, and installs a lock
+    resolved for another one. Dependabot moves the image on its own, so this pins them.
+    """
+    minor = r"(\d+\.\d+)"
+    images = set(re.findall(rf"^FROM python:{minor}[.\w-]*", _dockerfile(), re.M))
+    assert images, "no `FROM python:X.Y...` line in the Dockerfile"
+    ci = {
+        re.match(minor, str(step["with"]["python-version"])).group(1)
+        for job in _yaml(".github/workflows/ci.yml")["jobs"].values()
+        for step in job.get("steps", [])
+        if "setup-python" in step.get("uses", "")
+    }
+    assert ci, "no setup-python step in ci.yml"
+    lock = re.search(rf"--python-version {minor}", (ROOT / "requirements.lock").read_text(encoding="utf-8"))
+    assert lock, "requirements.lock header has no --python-version"
+    versions = {"image": images, "CI": ci, "lock": {lock.group(1)}}
+    assert len(set().union(*versions.values())) == 1, f"Python versions disagree: {versions}"
+
+
 def test_lock_satisfies_every_declared_requirement():
     """A floor raised in requirements.txt (Dependabot does this) must be followed by a new lock.
 

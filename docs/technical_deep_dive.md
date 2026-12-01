@@ -525,7 +525,7 @@ They don't say:
   calculator, an identifier like "10-K"). It costs a retry, which can end in a
   refusal.
 - Temperature is 0, but hosted models are not perfectly deterministic.
-- Real runs need grounded-rag's indexes and embedder; the 465 tests are offline.
+- Real runs need grounded-rag's indexes and embedder; the 466 tests are offline.
 
 Next: replay the `r128e` workflow refusals against the index (§9.1); a
 cross-model run on `gpt-oss-20b`, `gpt-oss-120b` and a local Ollama model (the
