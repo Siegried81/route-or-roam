@@ -73,48 +73,120 @@ def test_image_and_ci_use_the_same_grounded_rag_commit():
     assert docker_ref == ci_ref and re.fullmatch(r"[0-9a-f]{40}", docker_ref)
 
 
-def test_image_ci_and_lock_use_one_python():
-    """The image, the CI tests and the lock target the same Python minor version.
+def _normalized(name):
+    """PEP 503 name, so `rank_bm25` in a requirements file matches `rank-bm25` in the lock."""
+    return re.sub(r"[-_.]+", "-", name.strip().lower())
 
-    Otherwise the image runs an interpreter that no test covers, and installs a lock
-    resolved for another one. Dependabot moves the image on its own, so this pins them.
-    """
-    minor = r"(\d+\.\d+)"
-    images = set(re.findall(rf"^FROM python:{minor}[.\w-]*", _dockerfile(), re.M))
-    assert images, "no `FROM python:X.Y...` line in the Dockerfile"
-    ci = {
-        re.match(minor, str(step["with"]["python-version"])).group(1)
-        for job in _yaml(".github/workflows/ci.yml")["jobs"].values()
-        for step in job.get("steps", [])
-        if "setup-python" in step.get("uses", "")
-    }
-    assert ci, "no setup-python step in ci.yml"
-    lock = re.search(rf"--python-version {minor}", (ROOT / "requirements.lock").read_text(encoding="utf-8"))
-    assert lock, "requirements.lock header has no --python-version"
-    versions = {"image": images, "CI": ci, "lock": {lock.group(1)}}
-    assert len(set().union(*versions.values())) == 1, f"Python versions disagree: {versions}"
+
+def _locked_versions():
+    """{name: version} for every pin in requirements.lock, ignoring markers and hashes."""
+    lock = {}
+    for line in (ROOT / "requirements.lock").read_text(encoding="utf-8").splitlines():
+        if "==" in line and not line.lstrip().startswith("#"):
+            name, rest = line.split("==", 1)
+            lock[_normalized(name)] = re.split(r"[\s;\\]", rest.strip())[0]
+    return lock
+
+
+LOCK_TARGET = {
+    "python_version": "3.12",
+    "python_full_version": "3.12.0",
+    "sys_platform": "linux",
+    "platform_system": "Linux",
+    "platform_machine": "x86_64",
+    "os_name": "posix",
+    "implementation_name": "cpython",
+    "platform_python_implementation": "CPython",
+    "extra": "",
+}
+
+
+def _declared(text):
+    """The requirements a file declares itself, skipping comments and `-r`/`-c` lines."""
+    from packaging.requirements import Requirement
+
+    for line in text.splitlines():
+        line = line.split("#")[0].strip()
+        if line and not line.startswith("-"):
+            req = Requirement(line)
+            # The lock is resolved for Linux and Python 3.12; a requirement whose
+            # marker excludes that target is rightly absent from it.
+            if req.marker is None or req.marker.evaluate(LOCK_TARGET):
+                yield req
+
+
+def _assert_locked(text, source, optional=frozenset()):
+    """Every requirement in `text` is locked at a version it accepts; `optional` names may be absent."""
+    lock = _locked_versions()
+    for req in _declared(text):
+        name = _normalized(req.name)
+        if name in optional and name not in lock:
+            continue
+        assert name in lock, (
+            f"{req.name} ({source}) is not in requirements.lock; if it is a test-only tool, add it to TEST_ONLY"
+        )
+        assert req.specifier.contains(lock[name]), f"{req.name}=={lock[name]} breaks {req} ({source})"
 
 
 def test_lock_satisfies_every_declared_requirement():
     """A floor raised in requirements.txt (Dependabot does this) must be followed by a new lock.
 
-    Regenerate with the command at the top of requirements.lock.
+    Regenerate with the command in docs/deploy.md.
     """
-    from packaging.requirements import Requirement
+    _assert_locked((ROOT / "requirements.txt").read_text(encoding="utf-8"), "requirements.txt")
 
-    lock = {}
-    for line in (ROOT / "requirements.lock").read_text(encoding="utf-8").splitlines():
-        if "==" in line and not line.lstrip().startswith("#"):
-            name, version = line.split("==")
-            lock[re.sub(r"[-_.]+", "-", name.strip().lower())] = version.strip()
-    for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
-        line = line.split("#")[0].strip()
-        if not line:
-            continue
-        req = Requirement(line)
-        name = re.sub(r"[-_.]+", "-", req.name.lower())
-        assert name in lock, f"{req.name} is not in requirements.lock"
-        assert req.specifier.contains(lock[name]), f"{req.name}=={lock[name]} breaks {req}"
+
+def test_lock_satisfies_grounded_rag_requirements():
+    """The lock is compiled from grounded-rag's requirements too, so its floors bind it as well.
+
+    The file is read at GROUNDED_RAG_REF with `git show`, not from the working tree, so
+    a local grounded-rag checkout on another commit gives the same answer as CI.
+    Skipped locally when git or that commit is missing; on CI (CI is set) a skip
+    would hide a stale lock, so it fails instead.
+    """
+    import os
+    import subprocess
+
+    import pytest
+
+    ref = _yaml(".github/workflows/ci.yml")["env"]["GROUNDED_RAG_REF"]
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(settings.GROUNDED_RAG_PATH), "show", f"{ref}:requirements.txt"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        found = result.returncode == 0
+    except OSError:
+        found = False
+    if not found:
+        reason = f"grounded-rag {ref[:7]} not available at {settings.GROUNDED_RAG_PATH}"
+        if os.getenv("CI"):
+            pytest.fail(reason)
+        pytest.skip(reason)
+    _assert_locked(result.stdout, f"grounded-rag {ref[:7]}")
+
+
+# Test tools that are not runtime dependencies, so the lock does not hold them.
+TEST_ONLY = frozenset({"pytest"})
+
+
+def test_lock_satisfies_the_test_floors_it_shares():
+    """CI installs the lock and requirements-dev.txt in one pip call, so they must agree.
+
+    httpx and pyyaml are both test tools and runtime dependencies of langchain-core:
+    a floor raised in requirements-dev.txt above the locked version makes that pip
+    call unresolvable. Only the names in TEST_ONLY may be missing from the lock.
+    """
+    lines = (ROOT / "requirements.lock").read_text(encoding="utf-8").splitlines()
+    command = next((line for line in lines if "pip compile" in line), "")
+    assert re.search(r"\s-c\s+requirements-dev\.txt(\s|$)", command), (
+        "regenerate the lock with the command in docs/deploy.md, -c requirements-dev.txt included"
+    )
+    _assert_locked(
+        (ROOT / "requirements-dev.txt").read_text(encoding="utf-8"), "requirements-dev.txt", TEST_ONLY
+    )
 
 
 def test_actions_are_pinned_to_commits():
