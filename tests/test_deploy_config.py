@@ -73,6 +73,32 @@ def test_image_and_ci_use_the_same_grounded_rag_commit():
     assert docker_ref == ci_ref and re.fullmatch(r"[0-9a-f]{40}", docker_ref)
 
 
+def test_image_ci_and_lock_use_one_python():
+    """The image, the CI tests and the lock target the same Python minor version.
+
+    Otherwise the image runs an interpreter that no test covers, and installs a lock
+    resolved for another one. Dependabot moves the image on its own, so this pins them.
+    """
+    minor = r"(\d+\.\d+)"
+    images = set(re.findall(rf"^FROM python:{minor}[.\w-]*", _dockerfile(), re.M))
+    assert images, "no `FROM python:X.Y...` line in the Dockerfile"
+    ci_values = [
+        str(step.get("with", {}).get("python-version"))
+        for job in _yaml(".github/workflows/ci.yml")["jobs"].values()
+        for step in job.get("steps", [])
+        if "setup-python" in step.get("uses", "")
+    ]
+    assert ci_values, "no setup-python step in ci.yml"
+    # A matrix expression or python-version-file can't be compared here, so it fails loudly.
+    assert all(re.match(minor, v) for v in ci_values), f"ci.yml python-version must be literal X.Y: {ci_values}"
+    ci = {re.match(minor, v).group(1) for v in ci_values}
+    lock_text = (ROOT / "requirements.lock").read_text(encoding="utf-8")
+    lock = re.search(rf"--python-version[ =]{minor}", lock_text)
+    assert lock, "requirements.lock header has no --python-version X.Y (see docs/deploy.md)"
+    versions = {"image": images, "CI": ci, "lock": {lock.group(1)}}
+    assert len(set().union(*versions.values())) == 1, f"Python versions disagree: {versions}"
+
+
 def _normalized(name):
     """PEP 503 name, so `rank_bm25` in a requirements file matches `rank-bm25` in the lock."""
     return re.sub(r"[-_.]+", "-", name.strip().lower())
