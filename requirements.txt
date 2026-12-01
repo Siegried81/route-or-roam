@@ -12,4 +12,4 @@ rank_bm25>=0.2.2
 
 # React UI backend (api/): FastAPI app served by uvicorn on port 8001.
 fastapi>=0.165.0
-uvicorn>=0.54.0
+uvicorn>=0.55.0
