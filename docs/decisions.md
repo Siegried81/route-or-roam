@@ -518,3 +518,19 @@ behind them is old.
   recomputed. A new ingest in the image uses pypdf 7.2.0, which may extract PDF
   text a little differently from the version the published runs were indexed
   with, so re-run the eval before comparing a fresh run with `r128e`.
+
+## 2026-12-01: The image goes back to Python 3.12
+
+- **What:** the `Dockerfile` uses `python:3.12-slim` again. Dependabot ignores
+  Python 3.13 and up for the image (it ignored 3.15 and up), and
+  `tests/test_deploy_config.py::test_image_ci_and_lock_use_one_python` fails
+  when the image, the CI `python-version` and the lock's `--python-version`
+  disagree.
+- **Why:** Dependabot PR #71 moved the image to 3.14 in the routine group, and
+  it was merged. CI tests on 3.12 and the lock is resolved for 3.12, so the
+  image ran an interpreter no test covered. The build passed, so nothing
+  flagged it. Moving to a newer Python stays possible, but in one PR that
+  changes all three together.
+- **Numbers:** 467 tests before (with the lock entry above), 468 after. No
+  measured number changes: the published runs are files copied into the image
+  (`COPY runs/`), not computed there.
