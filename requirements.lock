@@ -257,7 +257,7 @@ uuid-utils==0.19.0
     # via
     #   langchain-core
     #   langsmith
-uvicorn==0.54.0
+uvicorn==0.55.0
     # via
     #   -c requirements.txt
     #   -r ../grounded-rag/requirements.txt
