@@ -22,7 +22,8 @@ are not a VM escape but three quieter ones:
 2. **Tool allowlist.** The agent under test can only call the tools declared
    in its Pydantic schema; anything else is refused.
 3. **Pinned dependencies.** Installs go through `requirements.lock` and
-   `npm ci`; Dependabot keeps the pins moving.
+   `npm ci`. Dependabot raises the floors; the Python lock is then regenerated
+   by hand (`docs/deploy.md`).
 4. **No Docker socket in an agent's container.** Mounting
    `/var/run/docker.sock` gives the container control of the host's Docker.
    `docker-compose.yml` mounts only data volumes, and the image runs as an
