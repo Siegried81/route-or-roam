@@ -45,12 +45,18 @@ answers regardless). The Docker image does this; see
 
 `/api/results` reads a file that a live evaluation is still writing: a last line
 that is only half written is skipped. Per system it returns `n`, `passed`,
-`wilson` (the 95% interval as `[low, high]`, rates in 0..1), `overall` and
+`wilson_questions` (the 95% interval over questions as `[low, high]`, rates
+in 0..1, the one the page shows) and `wilson` (over records), `overall` and
 `by_type` as `{mean, spread, repeats}` (`spread` is `null` with one repeat),
 `n_by_type`, calls, tokens, latency percentiles and the top failure tags; at the
 top level `paired` (the McNemar cells and p-value from `eval/stats.py`) and
 `paired_sentence`, the plain-language version the page shows. The takeaway calls
 a difference only when the McNemar p-value is under 0.05.
+
+`completeness` gives `records`, `expected`, `repeats` and `complete` (a call
+in the dead letter counts as missing). While a run is incomplete there is no
+verdict: `paired` and `paired_sentence` are `null` and the page shows
+"incomplete: N of M answers".
 
 After an API restart, `/api/approve` can still resume a run that was paused
 before it: the state is in the SQLite checkpointer. That fallback only accepts

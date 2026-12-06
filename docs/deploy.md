@@ -12,9 +12,10 @@ request, in three jobs:
 - **tests**: the offline suite (`python -m pytest -q`), with grounded-rag
   checked out next to the repo at a fixed commit (`GROUNDED_RAG_REF` in the
   workflow). That commit is the one `eval/questions.jsonl` is labelled
-  against, and the `Dockerfile` builds the same one (a test checks they
-  agree). To bump both: check out the new commit, run
-  `python -m eval.locate_gold`, relabel what it reports, then change the sha.
+  against; the `Dockerfile` and `rr/settings.py` (Streamlit Cloud) use the
+  same one, and a test checks they agree. To bump it: check out the new
+  commit, run `python -m eval.locate_gold`, relabel what it reports, then
+  change the sha in all three and in the Streamlit Cloud block below.
 - **web**: `npm ci && npm run build` on Node 26, the version of the image.
 - **docker**: builds the image, starts it with the fake embedder
   (`RR_INGEST_ON_START=1 EMBED_PROVIDER=fake`, no key) and waits for
@@ -107,7 +108,7 @@ first import instead. Deploy `app.py` and put these in the app's *Secrets*
 ```toml
 RR_FETCH_GROUNDED_RAG = "1"          # download grounded-rag's archive into GROUNDED_RAG_PATH
 GROUNDED_RAG_PATH = ".grounded-rag"  # relative to this repository
-GROUNDED_RAG_REF = "main"            # branch, tag or commit sha
+GROUNDED_RAG_REF = "3b2de9faa11963c770255e670e098a49fc2823fa"  # optional: the default, the commit CI tests
 RR_INGEST_ON_START = "1"             # build a corpus index on first use
 EMBED_PROVIDER = "hosted"            # no Ollama there; any OpenAI-compatible /embeddings endpoint
 HOSTED_EMBED_BASE_URL = "https://openrouter.ai/api/v1"

@@ -216,3 +216,21 @@ def test_cached_repeats_show_no_spread_instead_of_a_reassuring_zero():
     live = [{**r, "llm_cache": False} for r in runs]
     live_wf = report.aggregate(live, QS)["systems"]["workflow"]
     assert live_wf["overall"][1] == 0.0 and live_wf["wilson"] == report.wilson(3, 6)
+
+
+def test_completeness_counts_answers_against_both_systems_and_every_repeat():
+    agg = report.aggregate(RUNS, QS)
+    assert agg["completeness"] == {"records": 8, "expected": 8, "repeats": 2, "complete": True}
+    partial = report.aggregate(RUNS[:7], QS)  # the agent's repeat 1 of "b" is missing
+    assert partial["completeness"] == {"records": 7, "expected": 8, "repeats": 2, "complete": False}
+    partial_md = report.render_markdown(partial, "x.jsonl", "")
+    assert "Incomplete run: 7 of 8 answers" in partial_md and "McNemar" not in partial_md
+    full_md = report.render_markdown(agg, "x.jsonl", "")
+    assert "Incomplete run" not in full_md and "McNemar" in full_md
+    # A run made with --systems workflow is complete with the workflow's answers alone.
+    # Two uncached repeats: the headline interval counts the 2 questions; the one over records follows, flagged.
+    assert f"| overall success, 95% interval (2 questions) | {report._ci(report.wilson(1, 2))} |" in full_md
+    assert "over records (repeats counted as independent: too narrow)" in full_md
+    assert agg["systems"]["workflow"]["wilson_questions"] == report.wilson(1, 2)
+    solo = report.aggregate([r for r in RUNS if r["system"] == "workflow"], QS)
+    assert solo["completeness"] == {"records": 4, "expected": 4, "repeats": 2, "complete": True}

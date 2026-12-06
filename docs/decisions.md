@@ -534,3 +534,19 @@ behind them is old.
 - **Numbers:** 467 tests before (with the lock entry above), 468 after. No
   measured number changes: the published runs are files copied into the image
   (`COPY runs/`), not computed there.
+
+## 2026-12-06: A verdict only on a complete run of known questions
+
+- **What:** a resume or `check_run` refuses records made from another
+  questions file (`questions_sha256` now ignores line endings), and names the
+  `eval/` file those records were made with when it finds one. A run with
+  missing answers, dead letter included, gets no paired verdict in the API,
+  the Results tab or the report. The 95% interval quoted everywhere counts
+  questions, not records. `save_report` never overwrites. Streamlit Cloud
+  fetches the grounded-rag commit CI tests, not `main`.
+- **Why:** each of these let a number or a file look final when it was not.
+  A run now counts as complete only when every question has all its answers.
+- **Numbers:** 468 tests before, 486 after (485 pass, 1 skipped without the
+  grounded-rag corpus). r128e unchanged: 75.5% vs 84.5%, p = 0.004. Over the
+  100 questions the intervals are 58-76% and 73-88% (69-81% and 79-89% over
+  records).

@@ -63,6 +63,53 @@ def test_save_report_requires_approval(tmp_path):
     assert ok.ok and (settings.REPORTS_DIR / "apple-sales.md").read_text(encoding="utf-8").startswith("# Apple Sales")
 
 
+def test_save_report_never_overwrites_an_existing_report():
+    # "Apple Sales" and "apple sales!" share the slug apple-sales: the second
+    # approved report gets its own file instead of replacing the first.
+    first = run_tool("save_report", {"title": "Apple Sales", "markdown": "first"}, [], approved=True)
+    second = run_tool("save_report", {"title": "apple sales!", "markdown": "second"}, [], approved=True)
+    assert first.output.endswith("apple-sales.md") and second.output.endswith("apple-sales-2.md")
+    assert "first" in (settings.REPORTS_DIR / "apple-sales.md").read_text(encoding="utf-8")
+    assert "second" in (settings.REPORTS_DIR / "apple-sales-2.md").read_text(encoding="utf-8")
+
+
+def test_save_report_keeps_french_letters_in_the_file_name():
+    res = run_tool("save_report", {"title": "Résumé de l'AI Act : obligations du déployeur",
+                                   "markdown": "x"}, [], approved=True)
+    assert res.output.endswith("resume-de-l-ai-act-obligations-du-deployeur.md")
+    heart = run_tool("save_report", {"title": "Cœur de l'IA", "markdown": "x"}, [], approved=True)
+    assert heart.output.endswith("coeur-de-l-ia.md")
+
+
+def test_a_failed_report_write_leaves_no_empty_file(monkeypatch):
+    from rr import tools
+
+    settings.REPORTS_DIR.mkdir(parents=True)
+
+    class FullDisk:
+        """Stands for a file that opened (and exists) but cannot be written."""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def write(self, text):
+            raise OSError("disk full")
+
+    real_open = tools.Path.open
+
+    def fake_open(self, *a, **kw):
+        real_open(self, *a, **kw).close()  # the "x" open really creates the file
+        return FullDisk()
+
+    monkeypatch.setattr(tools.Path, "open", fake_open)
+    res = run_tool("save_report", {"title": "Apple Sales", "markdown": "x"}, [], approved=True)
+    assert not res.ok and "disk full" in res.output
+    assert list(settings.REPORTS_DIR.iterdir()) == []
+
+
 def test_list_sections_reads_grounded_rag_corpus():
     res = run_tool("list_sections", {"corpus": "filings_sections"}, [])
     assert res.ok and "05_mdna.txt" in res.output

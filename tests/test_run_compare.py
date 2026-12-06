@@ -34,6 +34,71 @@ def _lines(path):
     return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
 
+def test_resume_refuses_a_runs_file_written_for_other_questions(tmp_path):
+    import pytest
+
+    fake = FakeAnswer()
+    run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
+                    run_meta={"questions_sha256": "a" * 64}, log=lambda _: None)
+    with pytest.raises(ValueError, match="another questions file"):
+        run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
+                        run_meta={"questions_sha256": "b" * 64}, log=lambda _: None)
+    assert len(fake.calls) == 1 and len(_lines(tmp_path / "r.jsonl")) == 1
+
+
+def test_resume_with_the_same_questions_or_an_old_hashless_file_goes_on(tmp_path):
+    fake = FakeAnswer()
+    meta = {"questions_sha256": "a" * 64}
+    run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
+                    run_meta=meta, log=lambda _: None)
+    stats = run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
+                            run_meta=meta, log=lambda _: None)
+    assert stats == {"done": 1, "skipped": 1, "failed": 0}
+    # Records written before the hash existed carry none: nothing to compare, resume allowed.
+    old = tmp_path / "old.jsonl"
+    old.write_text(json.dumps({"key": "k", "system": "workflow", "qid": "q9"}) + "\n", encoding="utf-8")
+    run_compare.check_resumable(old, "c" * 64)
+
+
+def test_cli_stops_before_any_call_on_a_questions_mismatch(tmp_path, capsys):
+    import pytest
+
+    qfile = tmp_path / "q.jsonl"
+    qfile.write_text(json.dumps(QS[0]) + "\n", encoding="utf-8")
+    (tmp_path / "r.jsonl").write_text(json.dumps({"key": "k", "questions_sha256": "f" * 64}) + "\n",
+                                      encoding="utf-8")
+    with pytest.raises(SystemExit):
+        run_compare.main(["--run-id", "r", "--questions", str(qfile), "--runs-dir", str(tmp_path),
+                          "--estimate", "--models", ""])
+    assert "another questions file" in capsys.readouterr().err
+
+
+def test_cli_resumes_a_run_that_stored_the_raw_crlf_hash(tmp_path):
+    import hashlib
+
+    qfile = tmp_path / "q.jsonl"
+    qfile.write_bytes(json.dumps(QS[0]).encode() + b"\r\n")
+    raw = hashlib.sha256(qfile.read_bytes()).hexdigest()
+    assert raw != run_compare.questions_sha256(qfile)  # the two hashes of one file
+    (tmp_path / "r.jsonl").write_text(json.dumps({"key": "k", "questions_sha256": raw}) + "\n",
+                                      encoding="utf-8")
+    run_compare.check_resumable(tmp_path / "r.jsonl", run_compare.questions_hashes(qfile))
+    run_compare.main(["--run-id", "r", "--questions", str(qfile), "--runs-dir", str(tmp_path),
+                      "--estimate", "--models", ""])
+
+
+def test_the_refusal_names_the_eval_file_the_run_was_made_with(tmp_path):
+    import pytest
+
+    made = run_compare.questions_sha256(ROOT / "eval" / "questions_all.jsonl")
+    (tmp_path / "r.jsonl").write_text(json.dumps({"key": "k", "questions_sha256": made}) + "\n",
+                                      encoding="utf-8")
+    other = run_compare.questions_hashes(ROOT / "eval" / "questions.jsonl")
+    with pytest.raises(ValueError, match="made with eval/questions_all.jsonl"):
+        run_compare.check_resumable(tmp_path / "r.jsonl", other)
+    assert run_compare.made_with({"0" * 64}) == ""
+
+
 def test_record_key_is_stable_and_distinct():
     k = run_compare.record_key("agent", "q1", 0, "r")
     assert k == run_compare.record_key("agent", "q1", 0, "r")

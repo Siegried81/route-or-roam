@@ -20,11 +20,10 @@ Why it is built this way:
   answer, so their spread is zero by construction and is reported as n/a.
 - Sampling uncertainty (how much the rate could move with other questions of
   the same kind) is a different thing from run-to-run spread, and is shown as
-  a 95% Wilson interval over all scored records, with the record count next to
-  every rate. Repeats of one question are not independent, so with several
-  repeats this interval is optimistic; it is a floor on the uncertainty. With
-  the LLM cache on, repeats are replays, so the interval is computed over
-  questions (majority over repeats) instead of records.
+  a 95% Wilson interval over questions (majority over repeats), with the record
+  count next to every rate. Repeats of one question are not independent, so
+  the interval over records is printed only as a second, flagged row: with
+  several repeats it is too narrow.
 - Workflow and agent answer the same questions, so they are compared with an
   exact McNemar test (see eval/stats.py), not by eyeballing the gap between two
   rates. The unit is the question: with several repeats a question counts as
@@ -132,7 +131,55 @@ def _avg(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict] | None = None) -> dict:
+def parked_keys(runs_path: Path) -> set[tuple[str, str, int]]:
+    """(system, qid, repeat) of this run's calls parked in runs/dead_letter.jsonl.
+
+    A call that failed after its retries is written there, not in the runs
+    file; without it, a question whose every call failed would simply be
+    absent and the run would look complete without it.
+    """
+    dead = Path(runs_path).parent / "dead_letter.jsonl"
+    run_id = Path(runs_path).stem
+    keys = set()
+    if not dead.exists():
+        return keys
+    for line in dead.read_text(encoding="utf-8").splitlines():
+        try:
+            rec = json.loads(line)
+            if rec.get("run_id") == run_id:
+                keys.add((rec["system"], rec["qid"], rec.get("repeat", 0)))
+        except (json.JSONDecodeError, KeyError, AttributeError):
+            continue
+    return keys
+
+
+def completeness(scored: set[tuple[str, str, int]], failed: set[tuple[str, str, int]] = frozenset()) -> dict:
+    """How many (system, qid, repeat) answers a run holds against how many it should.
+
+    ``failed`` are calls known to have no answer (a stored rate-limit error,
+    a call parked in the dead letter): they widen what is expected even when
+    no other record names that question, system or repeat.
+
+    A run is complete when every question seen has an answer from every system
+    seen at every repeat seen. The expected count comes from the file itself,
+    not from a questions file, because a run may cover a subset (``--type``,
+    ``--limit``, ``--systems workflow``); a live run alternates the systems
+    question by question, so both appear from its second record. Repeats are
+    the outer loop, so a run stopped exactly between two repeats reads as
+    complete with fewer repeats; a question, system or repeat that never
+    produced a record nor a dead-letter entry is invisible the same way.
+    """
+    seen = scored | set(failed)
+    qids = {qid for _, qid, _ in seen}
+    systems = {system for system, _, _ in seen}
+    repeats = 1 + max((r for _, _, r in seen), default=-1)
+    expected = len(qids) * len(systems) * repeats
+    return {"records": len(scored), "expected": expected, "repeats": repeats,
+            "complete": bool(scored) and len(scored) == expected}
+
+
+def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict] | None = None,
+              parked: set[tuple[str, str, int]] | None = None) -> dict:
     """Score every record and compute the per-system metrics shown in the report.
 
     Records whose qid is no longer in questions.jsonl are counted in
@@ -145,10 +192,15 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
     written before that still do.
     ``verdicts`` (from ``load_verdicts``) adds a ``judge`` entry per system;
     without it the result is exactly what it was before the judge existed.
+    ``completeness`` (see `completeness`) says whether the file holds every
+    answer yet: a live run is read up to its last line, and a paired test on
+    half the questions is not the run's result. ``parked`` (`parked_keys`) are
+    the run's calls in the dead letter, counted as missing answers.
     """
     by_id = {q["id"]: q for q in questions}
     out: dict = {"systems": {}, "unknown_qids": 0, "infra_errors": 0, "cached_repeats": False}
     grouped: dict[str, list[tuple[dict, dict, dict]]] = defaultdict(list)
+    failed = {k for k in (parked or set()) if k[1] in by_id}
     for rec in runs:
         q = by_id.get(rec.get("qid"))
         if q is None:
@@ -156,8 +208,11 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
             continue
         if str(rec.get("error") or "").startswith(INFRA_ERROR_PREFIX):
             out["infra_errors"] += 1
+            failed.add((rec["system"], rec["qid"], rec.get("repeat", 0)))
             continue
         grouped[rec["system"]].append((rec, q, score_record(q, rec)))
+    out["completeness"] = completeness({(rec["system"], rec["qid"], rec.get("repeat", 0))
+                                        for items in grouped.values() for rec, _, _ in items}, failed)
 
     outcomes: dict[str, dict[tuple, bool]] = {}
     for system, items in sorted(grouped.items()):
@@ -187,6 +242,12 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
             # the interval counts questions (majority over repeats, as McNemar does).
             "wilson": (wilson(sum(outcomes[system].values()), len(outcomes[system])) if cached
                        else wilson(passed, n)),
+            # Repeats of one question are not independent draws even with the
+            # cache off, so the interval over records is too narrow; this one
+            # counts questions and is the one every view quotes. With one
+            # repeat or cached replays it equals "wilson".
+            "wilson_questions": wilson(sum(outcomes[system].values()), len(outcomes[system])),
+            "questions": len(outcomes[system]),
             "overall": spread(mean_spread(overall)),
             "by_type": {t: spread(mean_spread(by_type[t])) for t in TYPE_ORDER if t in by_type},
             "n_by_type": {t: sum(len(v) for v in by_type[t].values()) for t in TYPE_ORDER if t in by_type},
@@ -268,7 +329,8 @@ def render_markdown(agg: dict, runs_name: str, png_note: str) -> str:
              "Success = all key facts present (numbers at the precision the answer shows, and the decimals a question asks for), cited when answering, refusal exactly "
              "when expected, no forbidden string. Full definition: `eval/score.py`. "
              "Rates are mean ± sample std across repeats (n/a with one repeat); the 95% "
-             "interval is a Wilson interval over all scored records (`eval/stats.py`).", ""]
+             "interval is a Wilson interval over questions (majority over repeats, `eval/stats.py`), "
+             "since repeats of one question are not independent draws.", ""]
     if agg["unknown_qids"]:
         lines += [f"> {agg['unknown_qids']} record(s) skipped: qid not in questions.jsonl.", ""]
     if agg.get("infra_errors"):
@@ -277,7 +339,11 @@ def render_markdown(agg: dict, runs_name: str, png_note: str) -> str:
     if agg.get("cached_repeats"):
         lines += ["> The LLM cache was on: repeats replay the first answer, so there is no "
                   "run-to-run spread to report (n/a). Set `RR_LLM_CACHE=0` to measure it.", ""]
-    sentence = paired_sentence(agg.get("paired"))
+    done = agg.get("completeness")
+    if done and not done["complete"]:
+        lines += [f"> Incomplete run: {done['records']} of {done['expected']} answers. The figures "
+                  "below cover only what is there, and are not this run's result.", ""]
+    sentence = paired_sentence(agg.get("paired")) if not done or done["complete"] else None
     if sentence:
         lines += ["## Workflow vs agent (paired)", "", sentence, ""]
     for system, m in agg["systems"].items():
@@ -285,7 +351,10 @@ def render_markdown(agg: dict, runs_name: str, png_note: str) -> str:
         lines += [f"## {system}", "", "| metric | value |", "|---|---|",
                   f"| records | {m['n']} ({m['overall'][2]} repeats) |",
                   f"| overall success | {_pct(m['overall'])} ({m['passed']}/{m['n']}) |",
-                  f"| overall success, 95% interval | {_ci(m['wilson'])} |"]
+                  f"| overall success, 95% interval ({m['questions']} questions) | {_ci(m['wilson_questions'])} |"]
+        if m["wilson"] != m["wilson_questions"]:
+            lines.append(f"| 95% interval over records (repeats counted as independent: too narrow) "
+                         f"| {_ci(m['wilson'])} |")
         lines += [f"| success: {t} | {_pct(ms, m['n_by_type'][t])} |" for t, ms in m["by_type"].items()]
         if m["phrasing"]:
             ph = m["phrasing"]
@@ -357,7 +426,7 @@ def build_report(runs_path: Path, questions_path: Path, out_md: Path, out_png: P
                  judge_path: Path | None = None) -> dict:
     """Score, aggregate, write the markdown (and the chart if possible); return the aggregate."""
     verdicts = load_verdicts(judge_path) if judge_path else None
-    agg = aggregate(load_runs(runs_path), load_questions(questions_path), verdicts)
+    agg = aggregate(load_runs(runs_path), load_questions(questions_path), verdicts, parked_keys(runs_path))
     if agg["systems"] and plot_success_by_type(agg, out_png):
         note = f"![success by type]({out_png.name})"
     else:
@@ -383,12 +452,12 @@ def render_cross_runs(entries: list[tuple[str, str, dict]]) -> str:
     lines = ["# Results across runs files", "",
              "One row per runs file and system; each file is scored on its own, as in its "
              "section below. Success is defined in `eval/score.py`.", "",
-             "| runs file | provider model | system | success | 95% interval |",
+             "| runs file | provider model | system | success | 95% interval (questions) |",
              "|---|---|---|---|---|"]
     for name, models, agg in entries:
         for system, m in agg["systems"].items():
             lines.append(f"| `{name}` | {models} | {system} | {_pct(m['overall'])} "
-                         f"({m['passed']}/{m['n']}) | {_ci(m['wilson'])} |")
+                         f"({m['passed']}/{m['n']}) | {_ci(m['wilson_questions'])} |")
     return "\n".join(lines + [""])
 
 
@@ -402,7 +471,7 @@ def build_cross_report(runs_paths: list[Path], questions_path: Path, out_md: Pat
     entries, sections = [], []
     for path in runs_paths:
         runs = load_runs(path)
-        agg = aggregate(runs, questions)
+        agg = aggregate(runs, questions, parked=parked_keys(path))
         entries.append((Path(path).name, _models_in(runs), agg))
         body = render_markdown(agg, Path(path).name, "")
         sections.append("\n".join("#" + ln if ln.startswith("#") else ln for ln in body.splitlines()))

@@ -225,7 +225,8 @@ LangGraph `recursion_limit` (100 agent, 50 workflow) only stops a wiring bug.
 
 ## 5. Human approval and checkpointing
 
-`save_report` is the only tool with a side effect (a file in `reports/`). The
+`save_report` is the only tool with a side effect (a new file in `reports/`,
+never written over). The
 guard marks it `approve` and `human_approval` calls LangGraph's `interrupt()`.
 State is persisted by a process-wide `SqliteSaver` on `runs/checkpoints.sqlite`
 (fallback `MemorySaver`) under the run's `thread_id`; `resume(graph, thread_id,
@@ -376,7 +377,8 @@ published records: its agreement with a human reader is unmeasured.
   holds the test). Pairing on (question, repeat) counted a question once per
   repeat, and cached repeats are replays: 5 discordant questions over 3 cached
   repeats gave p = 6e-5 instead of 0.0625. Only discordant pairs carry
-  information. The API takeaway calls a difference only when p < 0.05.
+  information. The API takeaway calls a difference only when p < 0.05, and
+  only on a complete run.
 
 `eval/compare_runs.py` compares two or three runs question by question (see
 §9.3). `eval/stats.py` is standard library only.
@@ -525,7 +527,7 @@ They don't say:
   calculator, an identifier like "10-K"). It costs a retry, which can end in a
   refusal.
 - Temperature is 0, but hosted models are not perfectly deterministic.
-- Real runs need grounded-rag's indexes and embedder; the 468 tests are offline.
+- Real runs need grounded-rag's indexes and embedder; the 486 tests are offline.
 
 Next: replay the `r128e` workflow refusals against the index (§9.1); a
 cross-model run on `gpt-oss-20b`, `gpt-oss-120b` and a local Ollama model (the

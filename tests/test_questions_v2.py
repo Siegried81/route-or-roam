@@ -149,8 +149,17 @@ def test_provenance_hashes_the_file_actually_used(tmp_path):
     other = tmp_path / "other.jsonl"
     other.write_bytes(b'{"id": "z"}\n')
     assert run_compare.provenance(other)["questions_sha256"] == hashlib.sha256(other.read_bytes()).hexdigest()
-    assert run_compare.provenance(V2)["questions_sha256"] == hashlib.sha256(V2.read_bytes()).hexdigest()
+    lf = V2.read_bytes().replace(b"\r\n", b"\n")
+    assert run_compare.provenance(V2)["questions_sha256"] == hashlib.sha256(lf).hexdigest()
     assert run_compare.provenance(V1)["questions_sha256"] != run_compare.provenance(V2)["questions_sha256"]
+
+
+def test_questions_hash_ignores_line_endings(tmp_path):
+    # A Windows checkout turns the committed LF file into CRLF: same questions, same hash.
+    lf, crlf = tmp_path / "lf.jsonl", tmp_path / "crlf.jsonl"
+    lf.write_bytes(b'{"id": "a"}\n{"id": "b"}\n')
+    crlf.write_bytes(b'{"id": "a"}\r\n{"id": "b"}\r\n')
+    assert run_compare.questions_sha256(lf) == run_compare.questions_sha256(crlf)
 
 
 def test_estimate_counts_the_chosen_file(tmp_path, capsys):

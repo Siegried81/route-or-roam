@@ -7,7 +7,7 @@ const KPIS = [
   { key: "overall", label: "Overall success", get: (s) => s.overall.mean,
     show: (s) => `${fmt.pct(s.overall.mean)} ${fmt.spread(s.overall.spread)} (${s.passed}/${s.n})`, better: "high" },
   // Not ranked: an interval is context for the rate above, not a score to win.
-  { key: "ci", label: "95% interval (Wilson)", get: () => null, show: (s) => fmt.ci(s.wilson) },
+  { key: "ci", label: "95% interval (Wilson, over questions)", get: () => null, show: (s) => fmt.ci(s.wilson_questions) },
   { key: "llm_calls", label: "Avg LLM calls", get: (s) => s.llm_calls, show: (s) => fmt.num(s.llm_calls, 2), better: "low" },
   { key: "tokens", label: "Avg tokens (in + out)", get: (s) => s.tokens, show: (s) => fmt.int(s.tokens), better: "low" },
   { key: "p50", label: "Latency p50", get: (s) => s.p50_latency, show: (s) => fmt.sec(s.p50_latency), better: "low" },
@@ -74,6 +74,8 @@ export default function ResultsTab({ active = true }) {
           <span className="muted">
             {data.records} scored records{data.unknown_qids ? ` · ${data.unknown_qids} skipped (unknown qid)` : ""}
             {data.infra_errors ? ` · ${data.infra_errors} left out (rate limit, not an answer)` : ""}
+            {data.completeness && !data.completeness.complete
+              ? ` · incomplete: ${data.completeness.records} of ${data.completeness.expected} answers` : ""}
           </span>
         )}
       </div>
@@ -144,7 +146,8 @@ export default function ResultsTab({ active = true }) {
               </div>
               <p className="hint">
                 Bold = the better of the two values, which is not by itself a significant difference
-                (see the paired test above). Success: every key fact present (numbers at the precision the answer shows), cited when
+                {data.completeness && !data.completeness.complete
+                  ? " (no paired test until the run is complete)." : " (see the paired test above)."} Success: every key fact present (numbers at the precision the answer shows), cited when
                 answering, refusal exactly when expected, no forbidden string (eval/score.py).
                 "± n/a" = a single repeat, so no run-to-run spread is observable.
               </p>

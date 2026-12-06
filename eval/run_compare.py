@@ -120,6 +120,44 @@ def done_keys(runs_path: Path) -> set[str]:
     return keys
 
 
+def check_resumable(runs_path: Path, accepted: str | set[str] | None) -> None:
+    """Raise ValueError if ``runs_path`` holds answers to another questions file.
+
+    The resume key is (system, qid, repeat, run_id): it does not see the
+    question text. Reusing a run id after editing the questions would keep the
+    old answers and score them against the new wording, so a stored
+    ``questions_sha256`` outside ``accepted`` (see `questions_hashes`) stops
+    the run. Records written before the hash was stored carry none and are not
+    checked.
+    """
+    accepted = {accepted} if isinstance(accepted, str) else set(accepted or ())
+    if not accepted or not runs_path.exists():
+        return
+    stored = set()
+    with runs_path.open(encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                sha = json.loads(line).get("questions_sha256")
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            if sha:
+                stored.add(sha)
+    other = stored - accepted
+    if other:
+        raise ValueError(
+            f"{runs_path.name} holds answers to another questions file "
+            f"(sha256 {', '.join(sorted(s[:12] for s in other))}, now "
+            f"{' or '.join(sorted(s[:12] for s in accepted))}){made_with(other)}. "
+            "Use a new --run-id, or the --questions file that run used.")
+
+
+def made_with(hashes: set[str]) -> str:
+    """", made with eval/<file>" for the eval/ questions file a stored hash names, else ""."""
+    names = sorted(f"eval/{p.name}" for p in (PROJECT_ROOT / "eval").glob("questions*.jsonl")
+                   if questions_hashes(p) & hashes)
+    return f", made with {', '.join(names)}" if names else ""
+
+
 def _append(path: Path, obj: dict) -> None:
     """Append one JSON line and flush, so a crash loses at most the call in flight."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -194,6 +232,24 @@ def _own_git(repo: Path, *args: str) -> str | None:
     return _git(repo, *args)
 
 
+def questions_sha256(questions_path: Path) -> str:
+    """sha256 of a questions file, the ``questions_sha256`` every record stores.
+
+    CRLF is folded to LF first: a Windows checkout turns the committed LF file
+    into CRLF, and the same questions must hash the same on every machine.
+    """
+    return hashlib.sha256(Path(questions_path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def questions_hashes(questions_path: Path) -> set[str]:
+    """Every hash a record made from this questions file may store.
+
+    The LF-folded hash, plus the raw-byte one: older records of a CRLF
+    checkout store that one, and both name the same questions.
+    """
+    return {questions_sha256(questions_path), hashlib.sha256(Path(questions_path).read_bytes()).hexdigest()}
+
+
 def provenance(questions_path: Path = QUESTIONS_PATH) -> dict:
     """Which code and which questions produced a run, stored with every record.
 
@@ -215,7 +271,7 @@ def provenance(questions_path: Path = QUESTIONS_PATH) -> dict:
             "code_dirty": bool(dirty) if dirty is not None else None,
             "grounded_rag_sha": _own_git(settings.GROUNDED_RAG_PATH, "rev-parse", "HEAD") or "unknown",
             "grounded_rag_dirty": bool(rag_dirty) if rag_dirty is not None else None,
-            "questions_sha256": hashlib.sha256(Path(questions_path).read_bytes()).hexdigest()}
+            "questions_sha256": questions_sha256(questions_path)}
 
 
 def estimate(pending: int, max_steps: int, max_tokens: int) -> str:
@@ -264,6 +320,7 @@ def run(
     log: Callable[[str], None] = print,
     run_meta: dict | None = None,
     llms: list | None = None,
+    accepted_hashes: set[str] | None = None,
 ) -> dict:
     """Execute every missing (system, question, repeat) call and append its record.
 
@@ -272,13 +329,17 @@ def run(
     the other; several run that many calls at a time, each call borrowing one
     client (see the module docstring). Returns counters {done, skipped, failed}
     so callers and tests can check resume behaviour without re-reading the files.
+    Raises ValueError before any call when the runs file was written for another
+    questions file (see `check_resumable`): ``accepted_hashes`` (the CLI passes
+    `questions_hashes`), else ``run_meta["questions_sha256"]``.
     """
-    answer_fn = answer_fn or _default_answer_fn()
     runs_path = Path(runs_dir) / f"{run_id}.jsonl"
     dead_path = Path(runs_dir) / "dead_letter.jsonl"
+    run_meta = run_meta or {}
+    check_resumable(runs_path, accepted_hashes or run_meta.get("questions_sha256"))
+    answer_fn = answer_fn or _default_answer_fn()
     seen = done_keys(runs_path)
     stats = {"done": 0, "skipped": 0, "failed": 0}
-    run_meta = run_meta or {}
     lock = threading.Lock()
     clients: queue.Queue = queue.Queue()
     for llm in (llms or [None]):
@@ -363,6 +424,12 @@ def main(argv: list[str] | None = None) -> None:
         for pm in (parse_model_spec(m, settings.LLM_PROVIDER) for m in specs)]
     if len({t[0] for t in targets}) < len(targets):
         p.error("--models lists the same model twice")
+    accepted = questions_hashes(args.questions)
+    for run_id, provider, model in targets:
+        try:
+            check_resumable(Path(args.runs_dir) / f"{run_id}.jsonl", accepted)
+        except ValueError as exc:
+            p.error(str(exc))
     for run_id, provider, model in targets:
         meta = run_settings(provider, model)
         seen = done_keys(Path(args.runs_dir) / f"{run_id}.jsonl")
@@ -387,7 +454,7 @@ def main(argv: list[str] | None = None) -> None:
         if llms and len(llms) < args.workers:
             print(f"only {len(llms)} worker(s): one Groq key each, and that many keys are configured")
         stats = run(run_id, questions, systems, args.repeats, args.runs_dir, sleep_s=args.sleep,
-                    run_meta=meta, llms=llms)
+                    run_meta=meta, llms=llms, accepted_hashes=accepted)
         print(f"run {run_id}: {stats}  -> {Path(args.runs_dir) / (run_id + '.jsonl')}")
 
 

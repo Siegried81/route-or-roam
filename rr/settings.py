@@ -25,9 +25,12 @@ GROUNDED_RAG_PATH = (ROOT / os.getenv("GROUNDED_RAG_PATH", "../grounded-rag")).r
 # repository (Streamlit Community Cloud) has no sibling folder and no git
 # step, so rr/grounded.py downloads and unpacks it on first import. Off by
 # default: on a workstation a wrong path is an error to see, not a download.
+# The default ref is the commit CI tests and the image builds
+# (tests/test_deploy_config.py keeps them equal): a branch would move under
+# the deployed app and retrieve with code no run measured.
 FETCH_GROUNDED_RAG = os.getenv("RR_FETCH_GROUNDED_RAG", "0") == "1"
 GROUNDED_RAG_REPO = os.getenv("GROUNDED_RAG_REPO", "https://github.com/Siegried81/grounded-rag")
-GROUNDED_RAG_REF = os.getenv("GROUNDED_RAG_REF", "main")
+GROUNDED_RAG_REF = os.getenv("GROUNDED_RAG_REF", "3b2de9faa11963c770255e670e098a49fc2823fa")
 # Build a corpus index on first use when it is missing. Same switch as
 # docker/entrypoint.sh, which does it before the API starts; here it covers
 # the Streamlit app, which has no entrypoint before it. Off by default for

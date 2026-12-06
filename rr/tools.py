@@ -16,8 +16,10 @@ import ast
 import math
 import operator
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -218,9 +220,44 @@ def _register(passages: list[dict], retrieved, injected: str | None) -> tuple[li
     return hits, new
 
 
+_SPELLED = str.maketrans({"œ": "oe", "Œ": "Oe", "æ": "ae", "Æ": "Ae", "ß": "ss", "ø": "o", "Ø": "O"})
+
+
 def _slug(title: str) -> str:
-    """Filesystem-safe file stem from a title."""
-    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "report"
+    """Filesystem-safe file stem from a title.
+
+    Accents are folded first ("Résumé" gives "resume", not "r-sum"): French
+    titles would otherwise lose letters and collide more often. Ligatures and
+    letters NFKD does not split ("cœur", "ß") are spelled out before that.
+    """
+    folded = unicodedata.normalize("NFKD", title.translate(_SPELLED)).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")[:60] or "report"
+
+
+def _write_new(folder: Path, stem: str, text: str) -> Path:
+    """Write ``text`` to ``<stem>.md`` in ``folder``, or to ``<stem>-2.md``, ``-3`` ... if taken.
+
+    Two titles can share a slug (case, punctuation, the 60-character cut), and
+    the human approved a new report, not the replacement of an old one, so an
+    existing file is never overwritten. Mode "x" makes the check and the
+    creation one step; a write that fails removes the file it created, so no
+    empty report pushes the retry to ``-2``.
+    """
+    n = 1
+    while True:
+        path = folder / (f"{stem}.md" if n == 1 else f"{stem}-{n}.md")
+        try:
+            fh = path.open("x", encoding="utf-8")
+        except FileExistsError:
+            n += 1
+            continue
+        try:
+            with fh:
+                fh.write(text)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return path
 
 
 def prefetch_search(raw_args: dict):
@@ -280,8 +317,7 @@ def run_tool(name: str, raw_args: dict, passages: list[dict], *,
             return ToolResult(True, f"{args.expression} = {format_result(safe_calculate(args.expression))}")
         if name == "save_report":
             settings.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-            path = settings.REPORTS_DIR / f"{_slug(args.title)}.md"
-            path.write_text(f"# {args.title}\n\n{args.markdown}\n", encoding="utf-8")
+            path = _write_new(settings.REPORTS_DIR, _slug(args.title), f"# {args.title}\n\n{args.markdown}\n")
             return ToolResult(True, f"Saved report to reports/{path.name}")
     except Exception as exc:  # a failing tool is reported to the model, not raised
         return ToolResult(False, f"Tool error: {exc}", error=f"tool_error: {exc}")
