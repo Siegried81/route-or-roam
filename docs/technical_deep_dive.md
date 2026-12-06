@@ -351,10 +351,17 @@ published records: its agreement with a human reader is unmeasured.
   carries both.
 - **Dead letter**: an exception from `answer_question`, or a `TransientLLMError`
   (a quota says nothing about the system and would weigh on the one that makes
-  more calls), goes to `runs/dead_letter.jsonl` and is retried on resume. Other
-  records with an `error` are results, scored as failures. `live1.jsonl` and
+  more calls), goes to `runs/dead_letter.jsonl` and is retried on resume. Once
+  the runs file stores its plan, the report reads completeness from
+  `planned_calls` alone, so a call parked by an earlier attempt with other
+  flags does not hold the run back. Other records with an `error` are
+  results, scored as failures. `live1.jsonl` and
   `live2.jsonl` predate the rule; the report leaves their 50 and 7 such records
   out and prints the count.
+- **One runner per run id**: `run` holds an OS lock on `runs/<run_id>.lock`
+  from the resume check to its last write, so two launches with one
+  `--run-id` cannot write two plans into one file. Windows and WSL lock
+  differently, so run one id from one side only.
 - **`--workers N`** pins each worker to one Groq key; **`--models a,b`** (or
   `RR_EVAL_MODELS`) runs the batch per model into
   `runs/<run_id>--<provider>-<model>.jsonl`, and the report given several files
@@ -527,7 +534,7 @@ They don't say:
   calculator, an identifier like "10-K"). It costs a retry, which can end in a
   refusal.
 - Temperature is 0, but hosted models are not perfectly deterministic.
-- Real runs need grounded-rag's indexes and embedder; the 496 tests are offline.
+- Real runs need grounded-rag's indexes and embedder; the 514 tests are offline.
 
 Next: replay the `r128e` workflow refusals against the index (§9.1); a
 cross-model run on `gpt-oss-20b`, `gpt-oss-120b` and a local Ollama model (the

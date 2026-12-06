@@ -80,8 +80,14 @@ def takeaway(systems: dict, paired: dict | None = None, done: dict | None = None
     gap-versus-spread rule. The largest per-type gap is reported with its n,
     because one question can be worth 33 to 50 points in a type of 2 or 3.
     `done` is `eval.report.completeness`: an incomplete run (a live evaluation,
-    or calls parked in the dead letter) gets no verdict, only its progress.
+    or calls parked in the dead letter) gets no verdict, only its progress; nor
+    does a file that holds more than one plan (``done["plans"]``).
     """
+    # Before the empty check: a mixed file whose qids are all unknown has no
+    # scored system, and the mix is still the reason there is no verdict.
+    if done and done.get("plans"):
+        return (f"This file mixes {done['plans']} different plans. "
+                "No verdict: re-run under a new run id.")
     if not systems:
         return "No scored records yet."
     if done and not done["complete"]:

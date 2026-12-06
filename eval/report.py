@@ -157,15 +157,20 @@ def completeness(scored: set[tuple[str, str, int]], failed: set[tuple[str, str, 
                  answered: set[tuple[str, str, int]] | None = None, planned: int | None = None) -> dict:
     """How many (system, qid, repeat) answers a run holds against how many it should.
 
-    ``failed`` are calls known to have no answer (a stored rate-limit error,
-    a call parked in the dead letter): they widen what is expected even when
-    no other record names that question, system or repeat.
+    Without ``planned``, ``failed`` are calls known to have no answer (a
+    stored rate-limit error, a call parked in the dead letter): they widen
+    what is expected even when no other record names that question, system
+    or repeat.
 
     ``planned`` is the ``planned_calls`` that `eval.run_compare.run` stores in
     every record (questions x systems x repeats of that run, so a ``--type`` or
     ``--limit`` subset plans only its own calls), and ``answered`` every
     answer in the file, scored here or not. With it, a run is complete once it
     holds every planned answer, and ``records`` counts the file's answers.
+    ``failed`` then plays no part: a planned call without an answer already
+    leaves the count short, and a parked call outside the plan (from an
+    attempt with other flags that answered nothing, under the same run id)
+    is not one the run still owes.
     Answers to questions this report does not score count too: a report on a
     subset of the questions (the 40 old ones of a 100-question run) must not
     call a finished run incomplete. Resume refuses records made from another
@@ -183,8 +188,10 @@ def completeness(scored: set[tuple[str, str, int]], failed: set[tuple[str, str, 
     observed = bool(scored) and len(scored) == expected
     if planned:
         answered = scored | set(answered or ())
+        grid = len({q for _, q, _ in scored}) * len({s for s, _, _ in scored}) * len({r for _, _, r in scored})
+        repeats = 1 + max((r for _, _, r in answered), default=-1)
         return {"records": len(answered), "expected": max(planned, len(answered)), "repeats": repeats,
-                "complete": observed and len(answered) >= planned}
+                "complete": bool(scored) and len(scored) == grid and len(answered) >= planned}
     return {"records": len(scored), "expected": expected, "repeats": repeats, "complete": observed}
 
 
@@ -205,7 +212,9 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
     ``completeness`` (see `completeness`) says whether the file holds every
     answer yet: a live run is read up to its last line, and a paired test on
     half the questions is not the run's result. ``parked`` (`parked_keys`) are
-    the run's calls in the dead letter, counted as missing answers.
+    the run's calls in the dead letter, counted as missing answers. A file
+    whose records name more than one plan is never complete, and its
+    ``completeness`` also carries ``plans``, how many.
     """
     by_id = {q["id"]: q for q in questions}
     out: dict = {"systems": {}, "unknown_qids": 0, "infra_errors": 0, "cached_repeats": False}
@@ -225,16 +234,23 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
             failed.add((rec["system"], rec["qid"], rec.get("repeat", 0)))
             continue
         grouped[rec["system"]].append((rec, q, score_record(q, rec)))
-    # Resume refuses another plan (run_compare.check_resumable), so a file holds
-    # one; if a hand-merged file holds several, the last one wins. A file that
-    # also holds records written before the plan existed was resumed with flags
-    # nothing checked, so its plan may cover only part of it: it is not used.
+    # Resume refuses another plan (run_compare.check_resumable) and a second
+    # runner on the same run id (run_compare.run_lock), so a file holds one.
+    # One that holds several anyway (a hand-merged file) gets no
+    # verdict: which plan it should be complete against is not known, and
+    # picking one would make the verdict depend on which runner wrote last.
+    # A file that also holds records written before the plan existed was
+    # resumed with flags nothing checked, so its plan may cover only part of
+    # it: it is not used.
     records = [r for r in runs if "qid" in r]
     plans = [r["planned_calls"] for r in records if type(r.get("planned_calls")) is int and r["planned_calls"] > 0]
-    planned = plans[-1] if plans and len(plans) == len(records) else None
+    n_plans = max(len(set(plans)), len({r["plan_sha256"] for r in records if r.get("plan_sha256")}))
+    planned = plans[-1] if plans and len(plans) == len(records) and n_plans == 1 else None
     out["completeness"] = completeness({(rec["system"], rec["qid"], rec.get("repeat", 0))
                                         for items in grouped.values() for rec, _, _ in items},
                                        failed, answered, planned)
+    if n_plans > 1:
+        out["completeness"] |= {"complete": False, "plans": n_plans}
 
     outcomes: dict[str, dict[tuple, bool]] = {}
     for system, items in sorted(grouped.items()):
@@ -362,7 +378,11 @@ def render_markdown(agg: dict, runs_name: str, png_note: str) -> str:
         lines += ["> The LLM cache was on: repeats replay the first answer, so there is no "
                   "run-to-run spread to report (n/a). Set `RR_LLM_CACHE=0` to measure it.", ""]
     done = agg.get("completeness")
-    if done and not done["complete"]:
+    if done and done.get("plans"):
+        lines += [f"> This file holds answers from {done['plans']} different plans (other --limit, "
+                  "--type, --systems or --repeats under one run id). The figures below mix them, "
+                  "and there is no verdict: re-run under a new --run-id.", ""]
+    elif done and not done["complete"]:
         lines += [f"> Incomplete run: {done['records']} of {done['expected']} answers. The figures "
                   "below cover only what is there, and are not this run's result.", ""]
     sentence = paired_sentence(agg.get("paired")) if not done or done["complete"] else None

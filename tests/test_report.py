@@ -253,10 +253,12 @@ def test_aggregate_reads_the_plan_from_the_records():
     assert report.aggregate([dict(r, planned_calls=8) for r in RUNS], QS)["completeness"]["complete"]
 
 
-def test_a_resume_with_a_smaller_plan_is_measured_against_that_plan():
+def test_a_resume_with_a_smaller_plan_gets_no_verdict():
+    # Resume refuses this; a file that holds both anyway is not taken as complete
+    # against whichever plan wrote last.
     first = [dict(r, planned_calls=12) for r in RUNS[:2]]
     resumed = [dict(r, planned_calls=8) for r in RUNS[2:]]
-    assert report.aggregate(first + resumed, QS)["completeness"]["complete"]
+    assert report.aggregate(first + resumed, QS)["completeness"]["complete"] is False
 
 
 def test_a_plan_that_is_not_a_positive_integer_is_ignored():
@@ -270,3 +272,40 @@ def test_a_file_mixing_records_with_and_without_a_plan_ignores_the_plan():
     mixed = [r if r["qid"] == "a" else dict(r, planned_calls=4) for r in RUNS]
     assert report.aggregate(mixed, QS)["completeness"]["expected"] == 8
     assert report.aggregate(mixed[:7], QS)["completeness"]["complete"] is False
+
+
+def test_two_plans_in_one_file_get_no_verdict():
+    # Two runners on one run id (or a hand-merged file): no plan is picked, so the
+    # verdict cannot depend on which one wrote last.
+    runs = [dict(r, planned_calls=8, plan_sha256="p" * 64) for r in RUNS]
+    assert report.aggregate(runs, QS)["completeness"]["complete"]
+    mixed = runs[:4] + [dict(r, plan_sha256="q" * 64) for r in runs[4:]]
+    done = report.aggregate(mixed, QS)["completeness"]
+    assert done["complete"] is False and done["plans"] == 2
+    md = report.render_markdown(report.aggregate(mixed, QS), "x.jsonl", "")
+    assert "2 different plans" in md and "McNemar" not in md and "Incomplete run" not in md
+    counts = [dict(r, planned_calls=12) for r in RUNS[:2]] + [dict(r, planned_calls=8) for r in RUNS[2:]]
+    assert report.aggregate(counts, QS)["completeness"]["plans"] == 2
+
+
+def _write(path, rows):
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_parked_calls_outside_the_plan_do_not_hold_back_the_run(tmp_path):
+    # A 2-repeat attempt failed on every call, then a 1-repeat run on the same id
+    # answered all 4 of its calls. Its parked repeat 1 is not owed, with or
+    # without a plan in the dead letter.
+    _write(tmp_path / "r.jsonl", [dict(r, run_id="r", planned_calls=4, plan_sha256="p" * 64)
+                                  for r in RUNS if r.get("repeat") == 0 and r["qid"] != "gone"])
+    _write(tmp_path / "dead_letter.jsonl", [
+        {"run_id": "r", "system": "agent", "qid": "b", "repeat": 1, "plan_sha256": "q" * 64},
+        {"run_id": "r", "system": "workflow", "qid": "a", "repeat": 1}])
+    runs = report.load_runs(tmp_path / "r.jsonl")
+    parked = report.parked_keys(tmp_path / "r.jsonl")
+    assert parked == {("agent", "b", 1), ("workflow", "a", 1)}
+    done = report.aggregate(runs, QS, parked=parked)["completeness"]
+    assert done == {"records": 4, "expected": 4, "repeats": 1, "complete": True}
+    # A planned call that is parked and unanswered still leaves the run short.
+    short = report.aggregate(runs[:3], QS, parked=parked | {("agent", "b", 0)})["completeness"]
+    assert short["complete"] is False and short["expected"] == 4

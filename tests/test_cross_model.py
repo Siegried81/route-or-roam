@@ -123,6 +123,29 @@ def test_worker_clients_carry_the_requested_model(groq):
     assert [(l.model, l.keys) for l in llms] == [("big", ["k1"]), ("big", ["k2"])]
 
 
+def test_a_model_taken_mid_launch_names_the_models_already_done(tmp_path, monkeypatch, groq, capsys):
+    # The early check passes for every model; another runner takes "big" only
+    # after "small" has been answered and written.
+    fake = ModelAnswer()
+    monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: fake)
+    real_run = run_compare.run
+
+    def run_while_big_is_taken(run_id, *a, **kw):
+        if not run_id.endswith("big"):
+            return real_run(run_id, *a, **kw)
+        with run_compare.run_lock(tmp_path / f"{run_id}.jsonl"):
+            return real_run(run_id, *a, **kw)
+
+    monkeypatch.setattr(run_compare, "run", run_while_big_is_taken)
+    with pytest.raises(SystemExit):
+        run_compare.main(["--run-id", "x", "--repeats", "1", "--questions", str(_qfile(tmp_path)),
+                          "--runs-dir", str(tmp_path), "--models", "small,big"])
+    err = capsys.readouterr().err
+    assert "another run_compare" in err and "x--groq-small" in err and "re-run" in err
+    assert {c[2] for c in fake.calls} == {"small"}
+    assert not (tmp_path / "x--groq-big.jsonl").exists()
+
+
 def test_cross_report_keeps_files_apart(tmp_path, monkeypatch, groq):
     fake = ModelAnswer()
     monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: fake)
@@ -138,10 +161,16 @@ def test_cross_report_keeps_files_apart(tmp_path, monkeypatch, groq):
     # Each file's own report follows, one heading level down.
     assert "## Results: `x--groq-small.jsonl`" in text and "### workflow" in text
     assert "Incomplete run" not in text
-    # A call of the small model parked in the dead letter makes that run, and only it, incomplete.
+    # A planned call of the small model parked in the dead letter, with no answer,
+    # makes that run, and only it, incomplete.
     qid = json.loads(qfile.read_text(encoding="utf-8").splitlines()[0])["id"]
+    small = tmp_path / "x--groq-small.jsonl"
+    rows = small.read_text(encoding="utf-8").splitlines()
+    kept = [r for r in rows if not (json.loads(r)["system"] == "agent" and json.loads(r)["qid"] == qid)]
+    assert len(kept) == len(rows) - 1
+    small.write_text("".join(r + "\n" for r in kept), encoding="utf-8")
     (tmp_path / "dead_letter.jsonl").write_text(
-        json.dumps({"run_id": "x--groq-small", "system": "agent", "qid": qid, "repeat": 1}) + "\n",
+        json.dumps({"run_id": "x--groq-small", "system": "agent", "qid": qid, "repeat": 0}) + "\n",
         encoding="utf-8")
     report.main(["--runs", str(tmp_path / "x--groq-small.jsonl"), str(tmp_path / "x--groq-big.jsonl"),
                  "--questions", str(qfile), "--out", str(out)])

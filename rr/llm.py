@@ -68,6 +68,19 @@ def _retry_after(resp) -> float | None:
     return min(waits) if waits else None
 
 
+_ORG_ID = re.compile(r"\b(org_\w{6})\w+")
+
+
+def _mask_org(text: str) -> str:
+    """Cut every organisation id in a provider's text to its first characters.
+
+    Provider error text ends up in runs files, the dead letter and the UI, and
+    Groq names the organisation in its 429, 413 and other error bodies. The
+    prefix still tells two accounts apart; the full id never leaves this module.
+    """
+    return _ORG_ID.sub(r"\1", text)
+
+
 _GROQ_LIMIT = re.compile(
     r"organization `(org_\w{6})\w*`.*?\((\w+)\): Limit (\d+), Used (\d+), Requested (\d+)", re.S)
 
@@ -86,7 +99,7 @@ def _limit_reason(resp) -> str:
     if m:
         org, kind, limit, used, requested = m.groups()
         return f"{kind} used {used}/{limit}, requested {requested}, {org}"
-    return " ".join(text.split())[:80]
+    return _mask_org(" ".join(text.split()))[:80]
 
 
 @dataclass
@@ -299,11 +312,11 @@ class ChatLLM:
             if resp.status_code >= 500:
                 raise TransientLLMError(f"server error {resp.status_code}")
             if resp.status_code >= 400:
-                raise LLMError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+                raise LLMError(f"HTTP {resp.status_code}: {_mask_org(resp.text)[:300]}")
             try:
                 return resp.json()
             except ValueError as exc:
-                raise LLMError(f"reply is not JSON: {resp.text[:120]!r}") from exc
+                raise LLMError(f"reply is not JSON: {_mask_org(resp.text)[:120]!r}") from exc
         # The fixed prefix stays first: the cloud run scripts and the dead-letter
         # reading match on it, and the per-key reasons follow.
         raise TransientLLMError("rate-limited on every configured key (429): " + "; ".join(reasons),

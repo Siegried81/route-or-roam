@@ -317,3 +317,165 @@ def test_other_questions_get_the_questions_message_even_when_the_plan_differs_to
     with pytest.raises(ValueError, match="another questions file"):
         run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=FakeAnswer(),
                         run_meta={"questions_sha256": "b" * 64}, log=lambda _: None)
+
+
+def test_a_system_listed_twice_plans_one_call_per_system(tmp_path):
+    # workflow,workflow names one call: counting it twice would plan an answer
+    # the resume key never lets in, and the run could never be complete.
+    fake = FakeAnswer()
+    run_compare.run("r", QS[:1], systems=("workflow", "workflow"), repeats=1, runs_dir=tmp_path,
+                    answer_fn=fake, log=lambda _: None)
+    rows = _lines(tmp_path / "r.jsonl")
+    assert len(fake.calls) == 1 and [r["planned_calls"] for r in rows] == [1]
+    assert rows[0]["plan_sha256"] == run_compare.plan_sha256(QS[:1], ("workflow",), 1)
+    # So the run resumes with the flag written once.
+    stats = run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path,
+                            answer_fn=FakeAnswer(), log=lambda _: None)
+    assert stats == {"done": 0, "skipped": 1, "failed": 0}
+
+
+def test_the_cli_folds_a_system_listed_twice(tmp_path, monkeypatch):
+    qfile = tmp_path / "q.jsonl"
+    qfile.write_text(json.dumps(QS[0]) + "\n", encoding="utf-8")
+    fake = FakeAnswer()
+    monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: fake)
+    run_compare.main(["--run-id", "r", "--repeats", "1", "--systems", "workflow,workflow",
+                      "--questions", str(qfile), "--runs-dir", str(tmp_path), "--models", ""])
+    assert [r["planned_calls"] for r in _lines(tmp_path / "r.jsonl")] == [1]
+
+
+def test_a_second_runner_on_the_same_run_id_is_refused_while_the_first_writes(tmp_path):
+    # The second start must fail before any call, whatever its flags, so it can
+    # never write its plan next to the first one's.
+    import pytest
+
+    second = FakeAnswer()
+    refused = []
+
+    def first(system, question, **kw):
+        try:
+            run_compare.run("r", QS, systems=("agent",), repeats=2, runs_dir=tmp_path, answer_fn=second,
+                            log=lambda _: None)
+        except ValueError as exc:
+            refused.append(str(exc))
+        return FakeAnswer()(system, question, **kw)
+
+    run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=first,
+                    log=lambda _: None)
+    assert refused and "another run_compare" in refused[0] and second.calls == []
+    assert {r["plan_sha256"] for r in _lines(tmp_path / "r.jsonl")} == {
+        run_compare.plan_sha256(QS[:1], ("workflow",), 1)}
+    # The lock is released at the end: the same run resumes.
+    run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=FakeAnswer(),
+                    log=lambda _: None)
+    with run_compare.run_lock(tmp_path / "r.jsonl"):
+        with pytest.raises(ValueError, match="another run_compare"):
+            with run_compare.run_lock(tmp_path / "r.jsonl"):
+                pass
+
+
+def test_the_cli_refuses_a_run_id_another_runner_holds_before_any_call(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    qfile = tmp_path / "q.jsonl"
+    qfile.write_text(json.dumps(QS[0]) + "\n", encoding="utf-8")
+    fake = FakeAnswer()
+    monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: fake)
+    args = ["--run-id", "r", "--questions", str(qfile), "--runs-dir", str(tmp_path), "--models", ""]
+    with run_compare.run_lock(tmp_path / "r.jsonl"):
+        run_compare.main(args + ["--estimate"])  # read-only, allowed while a run writes
+        with pytest.raises(SystemExit):
+            run_compare.main(args)
+    assert "another run_compare" in capsys.readouterr().err and fake.calls == []
+
+
+def test_a_second_process_is_refused_while_the_first_holds_the_run(tmp_path):
+    # The lock is an OS lock, so it holds across processes, not only threads.
+    import subprocess
+
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; "
+            "from eval import run_compare as rc\n"
+            "try:\n    rc.check_run_free(Path(sys.argv[2]))\nexcept ValueError:\n    sys.exit(3)\n")
+    with run_compare.run_lock(tmp_path / "r.jsonl"):
+        held = subprocess.run([sys.executable, "-c", code, str(ROOT), str(tmp_path / "r.jsonl")])
+    free = subprocess.run([sys.executable, "-c", code, str(ROOT), str(tmp_path / "r.jsonl")])
+    assert (held.returncode, free.returncode) == (3, 0)
+
+
+def test_a_refused_launch_leaves_no_lock_file(tmp_path):
+    import pytest
+
+    qfile = tmp_path / "q.jsonl"
+    qfile.write_text(json.dumps(QS[0]) + "\n", encoding="utf-8")
+    # The first model's file is free, the second's holds another questions file.
+    (tmp_path / "x--ollama-b.jsonl").write_text(json.dumps({"key": "k", "questions_sha256": "f" * 64}) + "\n",
+                                                encoding="utf-8")
+    with pytest.raises(SystemExit):
+        run_compare.main(["--run-id", "x", "--questions", str(qfile), "--runs-dir", str(tmp_path),
+                          "--models", "ollama:a,ollama:b"])
+    assert list(tmp_path.glob("*.lock")) == []
+    # The same through run() called directly.
+    with pytest.raises(ValueError, match="another questions file"):
+        run_compare.run("x--ollama-b", QS, runs_dir=tmp_path, answer_fn=FakeAnswer(),
+                        run_meta={"questions_sha256": "a" * 64}, log=lambda _: None)
+    assert list(tmp_path.glob("*.lock")) == []
+
+
+def test_the_lock_waits_out_a_holder_that_lets_go(tmp_path, monkeypatch):
+    # check_run_free holds the lock for an instant; a runner starting then must get it.
+    from contextlib import ExitStack
+
+    holder = ExitStack()
+    holder.enter_context(run_compare.run_lock(tmp_path / "r.jsonl"))
+    monkeypatch.setattr(run_compare.time, "sleep", lambda _: holder.close())
+    with run_compare.run_lock(tmp_path / "r.jsonl"):
+        pass
+
+
+def test_a_lock_error_that_is_not_busy_is_not_called_another_runner(tmp_path, monkeypatch):
+    import errno
+    import os
+
+    import pytest
+
+    def no_locks(*_):
+        raise OSError(errno.ENOLCK, "no locks available")
+
+    if os.name == "nt":
+        import msvcrt
+
+        monkeypatch.setattr(msvcrt, "locking", no_locks)
+    else:
+        import fcntl
+
+        monkeypatch.setattr(fcntl, "flock", no_locks)
+    with pytest.raises(ValueError, match="cannot lock") as info:
+        with run_compare.run_lock(tmp_path / "r.jsonl"):
+            pass
+    assert "another run_compare" not in str(info.value)
+    assert info.value.__cause__.errno == errno.ENOLCK
+
+
+def test_the_cli_reports_a_lock_taken_after_its_early_check(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    qfile = tmp_path / "q.jsonl"
+    qfile.write_text(json.dumps(QS[0]) + "\n", encoding="utf-8")
+    fake = FakeAnswer()
+    monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: fake)
+    monkeypatch.setattr(run_compare, "check_run_free", lambda _: None)  # taken just after it
+    with run_compare.run_lock(tmp_path / "r.jsonl"):
+        with pytest.raises(SystemExit):
+            run_compare.main(["--run-id", "r", "--questions", str(qfile), "--runs-dir", str(tmp_path),
+                              "--models", ""])
+    assert "another run_compare" in capsys.readouterr().err and fake.calls == []
+
+
+def test_the_dead_letter_names_the_plan_its_call_belonged_to(tmp_path):
+    def broken(*a, **k):
+        raise RuntimeError("boom")
+
+    run_compare.run("r1", QS[:1], systems=("agent",), repeats=2, runs_dir=tmp_path, answer_fn=broken,
+                    log=lambda m: None)
+    plans = {d["plan_sha256"] for d in _lines(tmp_path / "dead_letter.jsonl")}
+    assert plans == {run_compare.plan_sha256(QS[:1], ("agent",), 2)}

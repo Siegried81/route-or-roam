@@ -32,7 +32,15 @@ so an interrupted run picks up where it stopped. A call that fails after its
 retries goes to `runs/dead_letter.jsonl` and is retried on the next launch.
 Edited questions need a new run id: a resume on another questions file is
 refused, and so is one with other `--limit`, `--type`, `--systems` or
-`--repeats` flags, so a runs file always holds one plan.
+`--repeats` flags, so a runs file always holds one plan. One run id takes one
+runner at a time: a second launch while the first is still writing stops
+before any call (`--estimate` still works). A system listed twice in
+`--systems` counts once.
+
+With `--models` the lock is per model. If another runner takes a later
+model's file after the launch began, the launch stops there. The models
+already answered stay written, the error lists them, and a re-run of the
+same command skips their answers.
 
 **Check.** The run is finished only when the file holds every expected
 record (240 for the defaults: 40 questions x 2 systems x 3 repeats), no (system, question, repeat) twice,

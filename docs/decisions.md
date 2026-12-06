@@ -558,3 +558,52 @@ behind them is old.
   grounded-rag corpus). r128e unchanged: 75.5% vs 84.5%, p = 0.004. Over the
   100 questions the intervals are 58-76% and 73-88% (69-81% and 79-89% over
   records).
+
+## 2026-12-06: One runner and one plan per run id
+
+- **What:** `eval.run_compare.run` holds an OS lock on `runs/<run_id>.lock`
+  from the resume check to its last write, and the CLI refuses a run id
+  another runner holds before calling any model (`--estimate` still works).
+  A system listed twice in `--systems` counts once in the plan, its hash and
+  `planned_calls`; without duplicates the hash is the one files already store.
+  What "complete" means changes for a file that stores its plan: it holds
+  every planned answer, and parked calls in the dead letter no longer widen
+  what is expected (a planned call without an answer already leaves the
+  count short). Files without a plan still count parked calls as before.
+  Parked calls now carry `plan_sha256`, so the dead letter says which flags
+  each came from. A file whose records name more than one plan gets no
+  verdict, and its `completeness` says how many (`plans`); before, the last
+  plan won. The API says so even when none of its qids is known (it used to
+  answer "No scored records yet."). Records older than `planned_calls` and
+  `plan_sha256` name no plan, so a mix of them is not detected. With
+  `--models` the lock is per model file, so a launch refused at a later model
+  keeps the earlier models' files and its error now lists them.
+- **Why:** two launches with one `--run-id` could both pass the resume check
+  on an empty file and write two plans into it, and the verdict then
+  depended on which one wrote last. `--systems workflow,workflow` planned 2
+  calls for 1 answer, so the run never read complete. A 2-repeat attempt
+  whose every call failed left a parked repeat 1 that kept the 1-repeat run
+  made after it incomplete forever, whether that entry named its plan or
+  not. A file started with a system listed twice (possible only since the
+  plan entry above, the same day) stored a hash no resume matches: it could
+  never complete anyway, so give it a new run id.
+- **Numbers:** 496 tests before (495 pass, 1 skipped), 511 after (510 pass,
+  1 skipped). No published run changes: the reports of r122e, r125e, r126e
+  and r128e are byte for byte the same before and after (80, 240, 240 and
+  400 of as many answers, all complete).
+
+## 2026-12-06: Organisation ids cut in provider error text
+
+- **What:** every provider error that `rr/llm.py` turns into an `LLMError`
+  or `TransientLLMError` now cuts an `org_...` id to `org_` plus 6
+  characters, as the known Groq 429 message already did. That covers a 429
+  of an unknown shape, any other 4xx (a 413 "Request too large" names the
+  organisation too) and a reply that is not JSON.
+- **Why:** that text lands in the runs files' `error` field, the dead letter
+  and the UI. A local runs file held the full Groq organisation id this way.
+  It was never committed (`runs/*` is in `.gitignore` and `.dockerignore`),
+  but the next file could have been. The prefix still tells two accounts
+  apart.
+- **Numbers:** 511 tests before (510 pass, 1 skipped), 514 after (513 pass,
+  1 skipped). The 3 new tests failed before the change. No score changes:
+  only error text is affected.
