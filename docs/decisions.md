@@ -558,3 +558,32 @@ behind them is old.
   grounded-rag corpus). r128e unchanged: 75.5% vs 84.5%, p = 0.004. Over the
   100 questions the intervals are 58-76% and 73-88% (69-81% and 79-89% over
   records).
+
+## 2026-12-06: One runner and one plan per run id
+
+- **What:** `eval.run_compare.run` holds an OS lock on `runs/<run_id>.lock`
+  from the resume check to its last write, and the CLI refuses a run id
+  another runner holds before calling any model (`--estimate` still works).
+  A system listed twice in `--systems` counts once in the plan, its hash and
+  `planned_calls`; without duplicates the hash is the one files already store.
+  What "complete" means changes for a file that stores its plan: it holds
+  every planned answer, and parked calls in the dead letter no longer widen
+  what is expected (a planned call without an answer already leaves the
+  count short). Files without a plan still count parked calls as before.
+  Parked calls now carry `plan_sha256`, so the dead letter says which flags
+  each came from. A file whose records name more than one plan gets no
+  verdict, and its `completeness` says how many (`plans`); before, the last
+  plan won.
+- **Why:** two launches with one `--run-id` could both pass the resume check
+  on an empty file and write two plans into it, and the verdict then
+  depended on which one wrote last. `--systems workflow,workflow` planned 2
+  calls for 1 answer, so the run never read complete. A 2-repeat attempt
+  whose every call failed left a parked repeat 1 that kept the 1-repeat run
+  made after it incomplete forever, whether that entry named its plan or
+  not. A file started with a system listed twice (possible only since the
+  plan entry above, the same day) stored a hash no resume matches: it could
+  never complete anyway, so give it a new run id.
+- **Numbers:** 496 tests before (495 pass, 1 skipped), 509 after (508 pass,
+  1 skipped). No published run changes: the reports of r122e, r125e, r126e
+  and r128e are byte for byte the same before and after (80, 240, 240 and
+  400 of as many answers, all complete).

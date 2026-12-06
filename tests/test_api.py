@@ -354,6 +354,17 @@ def test_a_question_whose_calls_all_sit_in_the_dead_letter_keeps_the_run_incompl
     assert body["takeaway"].startswith("Incomplete run: 6 of 8 answers")
 
 
+def test_a_file_with_two_plans_gets_no_verdict(client, runs_dir):
+    live = runs_dir / "live.jsonl"
+    rows = [json.loads(line) for line in live.read_text(encoding="utf-8").splitlines()[:-1]]
+    rows.append(_rec("agent", "sh03", "500 [S1]", ["S1"]))
+    rows = [dict(r, plan_sha256="p" * 64 if i % 2 else "q" * 64) for i, r in enumerate(rows)]
+    live.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    body = client.get("/api/results", params={"run": "live.jsonl"}).json()
+    assert body["completeness"]["plans"] == 2 and not body["completeness"]["complete"]
+    assert "No verdict" in body["takeaway"] and body["paired"] is None
+
+
 def test_takeaway_is_neutral_within_spread():
     sys_ = {s: {"n": 4, "overall": {"mean": m, "spread": 0.1, "repeats": 2}, "by_type": {},
                 "llm_calls": c, "p50_latency": 1.0} for s, m, c in [("workflow", 0.6, 3), ("agent", 0.65, 6)]}

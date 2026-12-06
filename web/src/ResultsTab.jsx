@@ -74,8 +74,10 @@ export default function ResultsTab({ active = true }) {
           <span className="muted">
             {data.records} scored records{data.unknown_qids ? ` · ${data.unknown_qids} skipped (unknown qid)` : ""}
             {data.infra_errors ? ` · ${data.infra_errors} left out (rate limit, not an answer)` : ""}
-            {data.completeness && !data.completeness.complete
-              ? ` · incomplete: ${data.completeness.records} of ${data.completeness.expected} answers` : ""}
+            {data.completeness?.plans
+              ? ` · ${data.completeness.plans} plans mixed in one file, no verdict`
+              : data.completeness && !data.completeness.complete
+                ? ` · incomplete: ${data.completeness.records} of ${data.completeness.expected} answers` : ""}
           </span>
         )}
       </div>

@@ -34,6 +34,9 @@ Why it is built this way:
   measured inside ``answer_question`` exactly as with one worker; only the
   batch finishes sooner. Records are appended under a lock, in completion
   order, which the idempotency keys make harmless.
+- One runner per run id: ``run`` holds an OS lock on ``runs/<run_id>.lock``
+  from the resume check to its last write, so a second launch with the same
+  ``--run-id`` stops before any call instead of mixing its plan into the file.
 - ``--models`` (or ``RR_EVAL_MODELS``) runs the same batch once per model, one
   after the other, each into its own file
   ``runs/<run_id>--<provider>-<model>.jsonl`` with its own idempotency keys. A
@@ -47,6 +50,7 @@ Why it is built this way:
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -57,6 +61,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -120,10 +125,98 @@ def done_keys(runs_path: Path) -> set[str]:
     return keys
 
 
+def planned_jobs(questions: list[dict], systems: tuple[str, ...], repeats: int) -> list[tuple[int, dict, str]]:
+    """The (repeat, question, system) calls a run makes, each (system, qid, repeat) once.
+
+    A system or question listed twice (``--systems workflow,workflow``) names
+    the same call twice, and the resume key skips the second. Counting it
+    would plan a call that never gets its own answer, and the run could never
+    be complete, so the plan, its count and the schedule all come from here.
+    """
+    jobs, keys = [], set()
+    for repeat in range(repeats):
+        for q in questions:
+            for system in systems:
+                if (system, q["id"], repeat) not in keys:
+                    keys.add((system, q["id"], repeat))
+                    jobs.append((repeat, q, system))
+    return jobs
+
+
 def plan_sha256(questions: list[dict], systems: tuple[str, ...], repeats: int) -> str:
-    """sha256 of the exact set of (system, qid, repeat) calls a run plans."""
-    keys = sorted(f"{s}|{q['id']}|{r}" for r in range(repeats) for q in questions for s in systems)
+    """sha256 of the exact set of (system, qid, repeat) calls a run plans.
+
+    Without duplicates this is the hash runs files already store, so they still resume.
+    """
+    keys = sorted(f"{s}|{q['id']}|{r}" for r, q, s in planned_jobs(questions, systems, repeats))
     return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()
+
+
+#: Tries before `run_lock` refuses, 0.1 s apart.
+LOCK_ATTEMPTS = 5
+#: What a lock held elsewhere raises: EACCES or EDEADLOCK from msvcrt, EAGAIN from flock.
+LOCK_BUSY_ERRNOS = {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
+
+
+@contextmanager
+def run_lock(runs_path: Path):
+    """Hold an exclusive OS lock on ``<run_id>.lock`` next to the runs file, or raise ValueError.
+
+    Without it, two runners on one run id can both pass `check_resumable` while
+    the file is still empty, then each append its own plan: the file then holds
+    two plans, which no later resume accepts. `run` holds this lock from that check
+    to its last write, so the second runner stops before any call. A
+    ``threading.Lock`` would not do: the runners are separate processes. It
+    is a lock the OS releases when the process dies, so a crash leaves no
+    stale lock behind; the empty ``.lock`` file stays (``runs/*`` is not
+    committed), because deleting it could let two runners lock two files.
+    A few short retries come first: `check_run_free` holds the lock for an
+    instant, and a runner starting at that instant must not be turned away.
+    """
+    lock_path = Path(runs_path).with_suffix(".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as fh:
+        for attempt in range(LOCK_ATTEMPTS):
+            fh.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                # Only "held by someone else" means another runner; any other
+                # error means the file system cannot lock (some network mounts).
+                if not isinstance(exc, BlockingIOError) and exc.errno not in LOCK_BUSY_ERRNOS:
+                    raise ValueError(f"cannot lock {lock_path} ({exc}). Put the runs folder on a "
+                                     "local disk (--runs-dir).") from exc
+                if attempt == LOCK_ATTEMPTS - 1:
+                    raise ValueError(f"{Path(runs_path).name} is being written by another run_compare. "
+                                     "Wait for it to finish, or use a new --run-id.") from None
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            fh.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def check_run_free(runs_path: Path) -> None:
+    """Raise ValueError if another runner holds ``runs_path`` now (see `run_lock`).
+
+    No ``.lock`` file means no runner ever held it, so none is created: a
+    launch refused for another reason leaves nothing behind.
+    """
+    if Path(runs_path).with_suffix(".lock").exists():
+        with run_lock(runs_path):
+            pass
 
 
 def check_resumable(runs_path: Path, accepted: str | set[str] | None, plan: str | None = None) -> None:
@@ -358,13 +451,27 @@ def run(
     so callers and tests can check resume behaviour without re-reading the files.
     Raises ValueError before any call when the runs file was written for another
     questions file or another plan (see `check_resumable`): ``accepted_hashes``
-    (the CLI passes `questions_hashes`), else ``run_meta["questions_sha256"]``.
+    (the CLI passes `questions_hashes`), else ``run_meta["questions_sha256"]``;
+    or when another runner holds the same run id (see `run_lock`).
     """
     runs_path = Path(runs_dir) / f"{run_id}.jsonl"
-    dead_path = Path(runs_dir) / "dead_letter.jsonl"
-    run_meta = run_meta or {}
+    accepted = accepted_hashes or (run_meta or {}).get("questions_sha256")
     plan = plan_sha256(questions, systems, repeats)
-    check_resumable(runs_path, accepted_hashes or run_meta.get("questions_sha256"), plan)
+    # Once before the lock, so a refused run creates no lock file, and again
+    # under it, where no other runner can write between the check and the calls.
+    check_resumable(runs_path, accepted, plan)
+    with run_lock(runs_path):
+        check_resumable(runs_path, accepted, plan)
+        return _run_locked(run_id, questions, systems, repeats, runs_path, answer_fn, sleep_s, log,
+                           run_meta or {}, llms)
+
+
+def _run_locked(run_id: str, questions: list[dict], systems: tuple[str, ...], repeats: int, runs_path: Path,
+                answer_fn: Callable[..., dict] | None, sleep_s: float, log: Callable[[str], None],
+                run_meta: dict, llms: list | None) -> dict:
+    """The body of `run`, called with the run's lock held and its file checked."""
+    dead_path = runs_path.parent / "dead_letter.jsonl"
+    plan = plan_sha256(questions, systems, repeats)
     answer_fn = answer_fn or _default_answer_fn()
     seen = done_keys(runs_path)
     stats = {"done": 0, "skipped": 0, "failed": 0}
@@ -375,7 +482,8 @@ def run(
     # Stored with every record: the file alone cannot tell a run read half-way
     # (the questions not reached yet leave no trace) from a finished one.
     # check_resumable keeps one plan per file, so every record carries the same.
-    planned = repeats * len(questions) * len(systems)
+    jobs = planned_jobs(questions, systems, repeats)
+    planned = len(jobs)
 
     def one(job: tuple) -> None:
         repeat, q, system = job
@@ -384,8 +492,10 @@ def run(
             if key in seen:
                 stats["skipped"] += 1
                 return
+        # plan_sha256 goes to the dead letter too, so a parked call says which
+        # flags it was launched with.
         meta = {"key": key, "run_id": run_id, "system": system, "qid": q["id"],
-                "repeat": repeat, "type": q["type"]}
+                "repeat": repeat, "type": q["type"], "plan_sha256": plan}
         llm = clients.get()
         try:
             record = answer_fn(system, q["question"], run_id=run_id, qid=q["id"], llm=llm,
@@ -401,8 +511,7 @@ def run(
             log(f"[dead] {system} {q['id']} r{repeat}: {exc}")
         else:
             with lock:
-                _append(runs_path, {**record, **run_meta, **meta, "planned_calls": planned,
-                                    "plan_sha256": plan})
+                _append(runs_path, {**record, **run_meta, **meta, "planned_calls": planned})
                 seen.add(key)
                 stats["done"] += 1
             log(f"[ok]   {system} {q['id']} r{repeat}")
@@ -411,7 +520,6 @@ def run(
         if sleep_s:
             time.sleep(sleep_s)
 
-    jobs = [(repeat, q, system) for repeat in range(repeats) for q in questions for system in systems]
     workers = len(llms) if llms else 1
     if workers == 1:
         for job in jobs:
@@ -442,7 +550,8 @@ def main(argv: list[str] | None = None) -> None:
                         "(default: RR_EVAL_MODELS, else the configured model only).")
     args = p.parse_args(argv)
 
-    systems = tuple(s.strip() for s in args.systems.split(",") if s.strip())
+    # Listed twice is the same system once (see `planned_jobs`), in the order given.
+    systems = tuple(dict.fromkeys(s.strip() for s in args.systems.split(",") if s.strip()))
     unknown = set(systems) - set(SYSTEMS)
     if unknown:
         p.error(f"unknown system(s): {', '.join(sorted(unknown))}")
@@ -459,16 +568,22 @@ def main(argv: list[str] | None = None) -> None:
         p.error("--models lists the same model twice")
     accepted = questions_hashes(args.questions)
     plan = plan_sha256(questions, systems, args.repeats)
+    # Early refusal, before any model is called. Each `run` checks again under
+    # its lock, which is what stops two runners; an estimate only reads, so it
+    # may run while another runner writes.
     for run_id, provider, model in targets:
+        runs_path = Path(args.runs_dir) / f"{run_id}.jsonl"
         try:
-            check_resumable(Path(args.runs_dir) / f"{run_id}.jsonl", accepted, plan)
+            check_resumable(runs_path, accepted, plan)
+            if not args.estimate:
+                check_run_free(runs_path)
         except ValueError as exc:
             p.error(str(exc))
+    jobs = planned_jobs(questions, systems, args.repeats)
     for run_id, provider, model in targets:
         meta = run_settings(provider, model)
         seen = done_keys(Path(args.runs_dir) / f"{run_id}.jsonl")
-        pending = sum(record_key(s, q["id"], r, run_id) not in seen
-                      for r in range(args.repeats) for q in questions for s in systems)
+        pending = sum(record_key(s, q["id"], r, run_id) not in seen for r, q, s in jobs)
         print(f"run {run_id} with {meta['provider']} {meta['model']} (cache "
               f"{'on' if meta['llm_cache'] else 'off'}): "
               + estimate(pending, meta["max_steps"], meta["max_tokens"]))
@@ -487,8 +602,11 @@ def main(argv: list[str] | None = None) -> None:
         meta["workers"] = len(llms) if llms else 1
         if llms and len(llms) < args.workers:
             print(f"only {len(llms)} worker(s): one Groq key each, and that many keys are configured")
-        stats = run(run_id, questions, systems, args.repeats, args.runs_dir, sleep_s=args.sleep,
-                    run_meta=meta, llms=llms, accepted_hashes=accepted)
+        try:
+            stats = run(run_id, questions, systems, args.repeats, args.runs_dir, sleep_s=args.sleep,
+                        run_meta=meta, llms=llms, accepted_hashes=accepted)
+        except ValueError as exc:  # another runner took this model's file since the early check
+            p.error(str(exc))
         print(f"run {run_id}: {stats}  -> {Path(args.runs_dir) / (run_id + '.jsonl')}")
 
 
