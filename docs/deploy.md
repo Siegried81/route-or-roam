@@ -15,7 +15,8 @@ request, in three jobs:
   against; the `Dockerfile` and `rr/settings.py` (Streamlit Cloud) use the
   same one, and a test checks they agree. To bump it: check out the new
   commit, run `python -m eval.locate_gold`, relabel what it reports, then
-  change the sha in all three and in the Streamlit Cloud block below.
+  change the sha in all three, in `.env.example` and in the Streamlit Cloud
+  block below.
 - **web**: `npm ci && npm run build` on Node 26, the version of the image.
 - **docker**: builds the image, starts it with the fake embedder
   (`RR_INGEST_ON_START=1 EMBED_PROVIDER=fake`, no key) and waits for

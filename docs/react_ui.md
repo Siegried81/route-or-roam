@@ -54,9 +54,11 @@ top level `paired` (the McNemar cells and p-value from `eval/stats.py`) and
 a difference only when the McNemar p-value is under 0.05.
 
 `completeness` gives `records`, `expected`, `repeats` and `complete` (a call
-in the dead letter counts as missing). While a run is incomplete there is no
-verdict: `paired` and `paired_sentence` are `null` and the page shows
-"incomplete: N of M answers".
+in the dead letter counts as missing). `expected` is the `planned_calls` each
+record stores, so a run read half-way is not mistaken for a finished one;
+older files without it fall back to what the file shows. While a run is
+incomplete there is no verdict: `paired` and `paired_sentence` are `null` and
+the page shows "incomplete: N of M answers".
 
 After an API restart, `/api/approve` can still resume a run that was paused
 before it: the state is in the SQLite checkpointer. That fallback only accepts

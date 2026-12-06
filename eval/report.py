@@ -153,29 +153,39 @@ def parked_keys(runs_path: Path) -> set[tuple[str, str, int]]:
     return keys
 
 
-def completeness(scored: set[tuple[str, str, int]], failed: set[tuple[str, str, int]] = frozenset()) -> dict:
+def completeness(scored: set[tuple[str, str, int]], failed: set[tuple[str, str, int]] = frozenset(),
+                 answered: set[tuple[str, str, int]] | None = None, planned: int | None = None) -> dict:
     """How many (system, qid, repeat) answers a run holds against how many it should.
 
     ``failed`` are calls known to have no answer (a stored rate-limit error,
     a call parked in the dead letter): they widen what is expected even when
     no other record names that question, system or repeat.
 
-    A run is complete when every question seen has an answer from every system
-    seen at every repeat seen. The expected count comes from the file itself,
-    not from a questions file, because a run may cover a subset (``--type``,
-    ``--limit``, ``--systems workflow``); a live run alternates the systems
-    question by question, so both appear from its second record. Repeats are
-    the outer loop, so a run stopped exactly between two repeats reads as
-    complete with fewer repeats; a question, system or repeat that never
-    produced a record nor a dead-letter entry is invisible the same way.
+    ``planned`` is the ``planned_calls`` that `eval.run_compare.run` stores in
+    every record (questions x systems x repeats of that run, so a ``--type`` or
+    ``--limit`` subset plans only its own calls), and ``answered`` every
+    answer in the file, scored here or not. With it, a run is complete once it
+    holds every planned answer, and ``records`` counts the file's answers.
+    Answers to questions this report does not score count too: a report on a
+    subset of the questions (the 40 old ones of a 100-question run) must not
+    call a finished run incomplete. Resume refuses records made from another
+    questions file, so such answers are the run's own. Without it (files written before it existed)
+    the expected count comes from the file itself: every question seen needs
+    an answer from every system seen at every repeat seen. That fallback calls
+    a run read half-way complete when the questions not reached yet left no
+    trace, so only the plan can close that gap.
     """
     seen = scored | set(failed)
     qids = {qid for _, qid, _ in seen}
     systems = {system for system, _, _ in seen}
     repeats = 1 + max((r for _, _, r in seen), default=-1)
     expected = len(qids) * len(systems) * repeats
-    return {"records": len(scored), "expected": expected, "repeats": repeats,
-            "complete": bool(scored) and len(scored) == expected}
+    observed = bool(scored) and len(scored) == expected
+    if planned:
+        answered = scored | set(answered or ())
+        return {"records": len(answered), "expected": max(planned, len(answered)), "repeats": repeats,
+                "complete": observed and len(answered) >= planned}
+    return {"records": len(scored), "expected": expected, "repeats": repeats, "complete": observed}
 
 
 def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict] | None = None,
@@ -201,18 +211,30 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
     out: dict = {"systems": {}, "unknown_qids": 0, "infra_errors": 0, "cached_repeats": False}
     grouped: dict[str, list[tuple[dict, dict, dict]]] = defaultdict(list)
     failed = {k for k in (parked or set()) if k[1] in by_id}
+    answered: set[tuple[str, str, int]] = set()
     for rec in runs:
+        infra = str(rec.get("error") or "").startswith(INFRA_ERROR_PREFIX)
+        if not infra and "qid" in rec and "system" in rec:
+            answered.add((rec["system"], rec["qid"], rec.get("repeat", 0)))
         q = by_id.get(rec.get("qid"))
         if q is None:
             out["unknown_qids"] += 1
             continue
-        if str(rec.get("error") or "").startswith(INFRA_ERROR_PREFIX):
+        if infra:
             out["infra_errors"] += 1
             failed.add((rec["system"], rec["qid"], rec.get("repeat", 0)))
             continue
         grouped[rec["system"]].append((rec, q, score_record(q, rec)))
+    # Resume refuses another plan (run_compare.check_resumable), so a file holds
+    # one; if a hand-merged file holds several, the last one wins. A file that
+    # also holds records written before the plan existed was resumed with flags
+    # nothing checked, so its plan may cover only part of it: it is not used.
+    records = [r for r in runs if "qid" in r]
+    plans = [r["planned_calls"] for r in records if type(r.get("planned_calls")) is int and r["planned_calls"] > 0]
+    planned = plans[-1] if plans and len(plans) == len(records) else None
     out["completeness"] = completeness({(rec["system"], rec["qid"], rec.get("repeat", 0))
-                                        for items in grouped.values() for rec, _, _ in items}, failed)
+                                        for items in grouped.values() for rec, _, _ in items},
+                                       failed, answered, planned)
 
     outcomes: dict[str, dict[tuple, bool]] = {}
     for system, items in sorted(grouped.items()):

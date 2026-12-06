@@ -539,14 +539,22 @@ behind them is old.
 
 - **What:** a resume or `check_run` refuses records made from another
   questions file (`questions_sha256` now ignores line endings), and names the
-  `eval/` file those records were made with when it finds one. A run with
+  `eval/` file those records were made with when it finds one. Old records
+  made on a Windows checkout still match on an LF one. `check_run --expected`
+  without `--questions` compares no hash, even with `RR_QUESTIONS` set, so
+  that check says nothing about which questions were used. A run with
   missing answers, dead letter included, gets no paired verdict in the API,
-  the Results tab or the report. The 95% interval quoted everywhere counts
-  questions, not records. `save_report` never overwrites. Streamlit Cloud
-  fetches the grounded-rag commit CI tests, not `main`.
+  the Results tab or the report. Every record now stores `planned_calls`
+  (how many calls its run planned) and `plan_sha256` (which ones), so a run
+  read half-way is not taken for a finished one. A resume with other
+  `--limit`, `--type`, `--systems` or `--repeats` flags is refused, so a file
+  holds one plan. Files written before fall back to what the file shows. The
+  95% interval quoted everywhere counts questions, not records.
+  `save_report` never overwrites. Streamlit Cloud fetches the grounded-rag
+  commit CI tests, not `main`.
 - **Why:** each of these let a number or a file look final when it was not.
   A run now counts as complete only when every question has all its answers.
-- **Numbers:** 468 tests before, 486 after (485 pass, 1 skipped without the
+- **Numbers:** 468 tests before, 496 after (495 pass, 1 skipped without the
   grounded-rag corpus). r128e unchanged: 75.5% vs 84.5%, p = 0.004. Over the
   100 questions the intervals are 58-76% and 73-88% (69-81% and 79-89% over
   records).

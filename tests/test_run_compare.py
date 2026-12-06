@@ -37,21 +37,20 @@ def _lines(path):
 def test_resume_refuses_a_runs_file_written_for_other_questions(tmp_path):
     import pytest
 
-    fake = FakeAnswer()
-    run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
+    fake = FakeAnswer(fail={("workflow", "q2")})  # the first launch stops after q1
+    run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
                     run_meta={"questions_sha256": "a" * 64}, log=lambda _: None)
     with pytest.raises(ValueError, match="another questions file"):
         run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
                         run_meta={"questions_sha256": "b" * 64}, log=lambda _: None)
-    assert len(fake.calls) == 1 and len(_lines(tmp_path / "r.jsonl")) == 1
+    assert len(fake.calls) == 2 and len(_lines(tmp_path / "r.jsonl")) == 1
 
 
 def test_resume_with_the_same_questions_or_an_old_hashless_file_goes_on(tmp_path):
-    fake = FakeAnswer()
     meta = {"questions_sha256": "a" * 64}
-    run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
-                    run_meta=meta, log=lambda _: None)
-    stats = run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
+    run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path,
+                    answer_fn=FakeAnswer(fail={("workflow", "q2")}), run_meta=meta, log=lambda _: None)
+    stats = run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=FakeAnswer(),
                             run_meta=meta, log=lambda _: None)
     assert stats == {"done": 1, "skipped": 1, "failed": 0}
     # Records written before the hash existed carry none: nothing to compare, resume allowed.
@@ -259,3 +258,62 @@ def test_make_worker_llms_pins_one_groq_key_per_worker(monkeypatch):
     monkeypatch.setattr(settings, "GROQ_API_KEYS", ["k1", "k2"])
     assert [llm.keys for llm in run_compare.make_worker_llms(5)] == [["k1"], ["k2"]]
     assert [llm.keys for llm in run_compare.make_worker_llms(1)] == [["k1"]]
+
+
+def test_every_record_stores_the_calls_its_run_planned(tmp_path):
+    run_compare.run("r1", QS, repeats=2, runs_dir=tmp_path, answer_fn=FakeAnswer(), log=lambda m: None)
+    rows = [json.loads(line) for line in (tmp_path / "r1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {r["planned_calls"] for r in rows} == {2 * len(QS) * len(run_compare.SYSTEMS)}
+
+
+def test_an_lf_checkout_accepts_the_hash_a_crlf_checkout_stored(tmp_path):
+    import hashlib
+
+    lf = json.dumps(QS[0]).encode() + b"\n"
+    qfile = tmp_path / "q.jsonl"
+    qfile.write_bytes(lf)
+    stored = hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()  # made on Windows, before the fold
+    (tmp_path / "r.jsonl").write_text(json.dumps({"key": "k", "questions_sha256": stored}) + "\n",
+                                      encoding="utf-8")
+    run_compare.check_resumable(tmp_path / "r.jsonl", run_compare.questions_hashes(qfile))
+
+
+def test_the_dead_letter_does_not_carry_the_plan(tmp_path):
+    def broken(*a, **k):
+        raise RuntimeError("boom")
+
+    run_compare.run("r1", QS[:1], systems=("agent",), repeats=1, runs_dir=tmp_path, answer_fn=broken,
+                    log=lambda m: None)
+    parked = json.loads((tmp_path / "dead_letter.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert "planned_calls" not in parked
+
+
+def test_resume_refuses_another_plan_before_any_call(tmp_path, capsys):
+    import pytest
+
+    run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=FakeAnswer(),
+                    log=lambda _: None)
+    fake = FakeAnswer()
+    with pytest.raises(ValueError, match="other --limit"):
+        run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=fake,
+                        log=lambda _: None)
+    assert fake.calls == []
+    qfile = tmp_path / "q.jsonl"
+    qfile.write_text("".join(json.dumps(q) + "\n" for q in QS), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        run_compare.main(["--run-id", "r", "--questions", str(qfile), "--runs-dir", str(tmp_path),
+                          "--systems", "workflow", "--repeats", "1", "--estimate", "--models", ""])
+    assert "other --limit" in capsys.readouterr().err
+    # The same flags resume.
+    run_compare.main(["--run-id", "r", "--questions", str(qfile), "--runs-dir", str(tmp_path),
+                      "--systems", "workflow", "--repeats", "1", "--limit", "1", "--estimate", "--models", ""])
+
+
+def test_other_questions_get_the_questions_message_even_when_the_plan_differs_too(tmp_path):
+    import pytest
+
+    run_compare.run("r", QS[:1], systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=FakeAnswer(),
+                    run_meta={"questions_sha256": "a" * 64}, log=lambda _: None)
+    with pytest.raises(ValueError, match="another questions file"):
+        run_compare.run("r", QS, systems=("workflow",), repeats=1, runs_dir=tmp_path, answer_fn=FakeAnswer(),
+                        run_meta={"questions_sha256": "b" * 64}, log=lambda _: None)

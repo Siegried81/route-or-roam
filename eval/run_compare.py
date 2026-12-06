@@ -120,35 +120,53 @@ def done_keys(runs_path: Path) -> set[str]:
     return keys
 
 
-def check_resumable(runs_path: Path, accepted: str | set[str] | None) -> None:
-    """Raise ValueError if ``runs_path`` holds answers to another questions file.
+def plan_sha256(questions: list[dict], systems: tuple[str, ...], repeats: int) -> str:
+    """sha256 of the exact set of (system, qid, repeat) calls a run plans."""
+    keys = sorted(f"{s}|{q['id']}|{r}" for r in range(repeats) for q in questions for s in systems)
+    return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()
+
+
+def check_resumable(runs_path: Path, accepted: str | set[str] | None, plan: str | None = None) -> None:
+    """Raise ValueError if ``runs_path`` holds answers to another questions file or plan.
 
     The resume key is (system, qid, repeat, run_id): it does not see the
     question text. Reusing a run id after editing the questions would keep the
     old answers and score them against the new wording, so a stored
     ``questions_sha256`` outside ``accepted`` (see `questions_hashes`) stops
-    the run. Records written before the hash was stored carry none and are not
-    checked.
+    the run. A stored ``plan_sha256`` other than ``plan`` stops it too: a
+    resume with another ``--limit``, ``--type``, ``--systems`` or ``--repeats``
+    would leave one file with two plans, and `eval.report` could no longer
+    tell when it is complete. Records written before either hash was stored
+    carry none and are not checked.
     """
     accepted = {accepted} if isinstance(accepted, str) else set(accepted or ())
-    if not accepted or not runs_path.exists():
+    if not runs_path.exists():
         return
-    stored = set()
+    stored, plans = set(), set()
     with runs_path.open(encoding="utf-8") as fh:
         for line in fh:
             try:
-                sha = json.loads(line).get("questions_sha256")
+                rec = json.loads(line)
+                sha, stored_plan = rec.get("questions_sha256"), rec.get("plan_sha256")
             except (json.JSONDecodeError, AttributeError):
                 continue
             if sha:
                 stored.add(sha)
-    other = stored - accepted
+            if stored_plan:
+                plans.add(stored_plan)
+    # Questions first: another questions file changes the plan too, and its
+    # message is the one that says what to fix.
+    other = stored - accepted if accepted else set()
     if other:
         raise ValueError(
             f"{runs_path.name} holds answers to another questions file "
             f"(sha256 {', '.join(sorted(s[:12] for s in other))}, now "
             f"{' or '.join(sorted(s[:12] for s in accepted))}){made_with(other)}. "
             "Use a new --run-id, or the --questions file that run used.")
+    if plan and plans - {plan}:
+        raise ValueError(
+            f"{runs_path.name} was started with other --limit, --type, --systems or --repeats "
+            "flags. Use a new --run-id, or the flags that run used.")
 
 
 def made_with(hashes: set[str]) -> str:
@@ -238,16 +256,25 @@ def questions_sha256(questions_path: Path) -> str:
     CRLF is folded to LF first: a Windows checkout turns the committed LF file
     into CRLF, and the same questions must hash the same on every machine.
     """
-    return hashlib.sha256(Path(questions_path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return hashlib.sha256(_lf_bytes(questions_path)).hexdigest()
+
+
+def _lf_bytes(questions_path: Path) -> bytes:
+    """The questions file's bytes with CRLF folded to LF."""
+    return Path(questions_path).read_bytes().replace(b"\r\n", b"\n")
 
 
 def questions_hashes(questions_path: Path) -> set[str]:
     """Every hash a record made from this questions file may store.
 
-    The LF-folded hash, plus the raw-byte one: older records of a CRLF
-    checkout store that one, and both name the same questions.
+    The LF-folded hash, plus the raw-byte hashes older records stored: the
+    file as it is here, and the same file in CRLF, as a Windows checkout has
+    it, so a run made on Windows still matches on an LF checkout. A file with
+    mixed line endings hashed raw on another machine is the one case left out.
     """
-    return {questions_sha256(questions_path), hashlib.sha256(Path(questions_path).read_bytes()).hexdigest()}
+    lf = _lf_bytes(questions_path)
+    raw = Path(questions_path).read_bytes()
+    return {hashlib.sha256(b).hexdigest() for b in (lf, raw, lf.replace(b"\n", b"\r\n"))}
 
 
 def provenance(questions_path: Path = QUESTIONS_PATH) -> dict:
@@ -330,13 +357,14 @@ def run(
     client (see the module docstring). Returns counters {done, skipped, failed}
     so callers and tests can check resume behaviour without re-reading the files.
     Raises ValueError before any call when the runs file was written for another
-    questions file (see `check_resumable`): ``accepted_hashes`` (the CLI passes
-    `questions_hashes`), else ``run_meta["questions_sha256"]``.
+    questions file or another plan (see `check_resumable`): ``accepted_hashes``
+    (the CLI passes `questions_hashes`), else ``run_meta["questions_sha256"]``.
     """
     runs_path = Path(runs_dir) / f"{run_id}.jsonl"
     dead_path = Path(runs_dir) / "dead_letter.jsonl"
     run_meta = run_meta or {}
-    check_resumable(runs_path, accepted_hashes or run_meta.get("questions_sha256"))
+    plan = plan_sha256(questions, systems, repeats)
+    check_resumable(runs_path, accepted_hashes or run_meta.get("questions_sha256"), plan)
     answer_fn = answer_fn or _default_answer_fn()
     seen = done_keys(runs_path)
     stats = {"done": 0, "skipped": 0, "failed": 0}
@@ -344,6 +372,10 @@ def run(
     clients: queue.Queue = queue.Queue()
     for llm in (llms or [None]):
         clients.put(llm)
+    # Stored with every record: the file alone cannot tell a run read half-way
+    # (the questions not reached yet leave no trace) from a finished one.
+    # check_resumable keeps one plan per file, so every record carries the same.
+    planned = repeats * len(questions) * len(systems)
 
     def one(job: tuple) -> None:
         repeat, q, system = job
@@ -369,7 +401,8 @@ def run(
             log(f"[dead] {system} {q['id']} r{repeat}: {exc}")
         else:
             with lock:
-                _append(runs_path, {**record, **run_meta, **meta})
+                _append(runs_path, {**record, **run_meta, **meta, "planned_calls": planned,
+                                    "plan_sha256": plan})
                 seen.add(key)
                 stats["done"] += 1
             log(f"[ok]   {system} {q['id']} r{repeat}")
@@ -425,9 +458,10 @@ def main(argv: list[str] | None = None) -> None:
     if len({t[0] for t in targets}) < len(targets):
         p.error("--models lists the same model twice")
     accepted = questions_hashes(args.questions)
+    plan = plan_sha256(questions, systems, args.repeats)
     for run_id, provider, model in targets:
         try:
-            check_resumable(Path(args.runs_dir) / f"{run_id}.jsonl", accepted)
+            check_resumable(Path(args.runs_dir) / f"{run_id}.jsonl", accepted, plan)
         except ValueError as exc:
             p.error(str(exc))
     for run_id, provider, model in targets:
