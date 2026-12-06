@@ -479,3 +479,17 @@ def test_the_dead_letter_names_the_plan_its_call_belonged_to(tmp_path):
                     log=lambda m: None)
     plans = {d["plan_sha256"] for d in _lines(tmp_path / "dead_letter.jsonl")}
     assert plans == {run_compare.plan_sha256(QS[:1], ("agent",), 2)}
+
+
+def test_the_dead_letter_cuts_an_organisation_id_from_any_exception(tmp_path):
+    org = "org_01abcdefghijklmnopqrstuv"
+
+    def leaky(*a, **kw):
+        raise RuntimeError(f"gateway said: organization `{org}` over quota")
+
+    logged = []
+    run_compare.run("r1", QS[:1], systems=("agent",), repeats=1, runs_dir=tmp_path, answer_fn=leaky,
+                    log=logged.append)
+    text = (tmp_path / "dead_letter.jsonl").read_text(encoding="utf-8")
+    assert org not in text and "org_01abcd" in text
+    assert not any(org in line for line in logged)

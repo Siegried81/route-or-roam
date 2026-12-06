@@ -39,7 +39,7 @@ Why it is built this way:
   ``--run-id`` stops before any call instead of mixing its plan into the file.
   With ``--models`` the lock is per model file: a runner that takes a later
   model's file mid-launch stops this launch there, after the earlier models
-  are written, and the error names them.
+  are written, and the error names them with any calls they left parked.
 - ``--models`` (or ``RR_EVAL_MODELS``) runs the same batch once per model, one
   after the other, each into its own file
   ``runs/<run_id>--<provider>-<model>.jsonl`` with its own idempotency keys. A
@@ -177,8 +177,15 @@ def run_lock(runs_path: Path):
     instant, and a runner starting at that instant must not be turned away.
     """
     lock_path = Path(runs_path).with_suffix(".lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+b") as fh:
+    try:  # a lock file that cannot be made is a refusal too, so the CLI reports it the same way
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = lock_path.open("a+b")
+    except OSError as exc:
+        raise ValueError(f"cannot lock {lock_path}: the file cannot be opened ({exc}). "
+                         f"Make {lock_path.parent} writable and re-run: answers already in it are "
+                         "skipped. A different --runs-dir resumes only if its runs files are copied "
+                         "there first, after every runner writing them has stopped.") from exc
+    with fh:
         for attempt in range(LOCK_ATTEMPTS):
             fh.seek(0)
             try:
@@ -196,7 +203,9 @@ def run_lock(runs_path: Path):
                 # error means the file system cannot lock (some network mounts).
                 if not isinstance(exc, BlockingIOError) and exc.errno not in LOCK_BUSY_ERRNOS:
                     raise ValueError(f"cannot lock {lock_path} ({exc}). Put the runs folder on a "
-                                     "local disk (--runs-dir).") from exc
+                                     "local disk (--runs-dir), with its runs files copied there "
+                                     "first, after every runner writing them has stopped, or "
+                                     "their answers are paid for again.") from exc
                 if attempt == LOCK_ATTEMPTS - 1:
                     raise ValueError(f"{Path(runs_path).name} is being written by another run_compare. "
                                      "Wait for it to finish, or use a new --run-id.") from None
@@ -473,6 +482,8 @@ def _run_locked(run_id: str, questions: list[dict], systems: tuple[str, ...], re
                 answer_fn: Callable[..., dict] | None, sleep_s: float, log: Callable[[str], None],
                 run_meta: dict, llms: list | None) -> dict:
     """The body of `run`, called with the run's lock held and its file checked."""
+    from rr.llm import mask_org  # here, not in the except below, so parking a call never fails on an import
+
     dead_path = runs_path.parent / "dead_letter.jsonl"
     plan = plan_sha256(questions, systems, repeats)
     answer_fn = answer_fn or _default_answer_fn()
@@ -506,12 +517,14 @@ def _run_locked(run_id: str, questions: list[dict], systems: tuple[str, ...], re
             if str(record.get("error") or "").startswith(INFRA_ERROR_PREFIX):
                 raise RuntimeError(record["error"])
         except Exception as exc:  # any failure must be parked, not crash the batch
+            # Any exception may quote the provider's reply, not only an
+            # LLMError (which masks itself), so the organisation id is cut here too.
             with lock:
                 stats["failed"] += 1
-                _append(dead_path, {**meta, "error": f"{type(exc).__name__}: {exc}",
-                                    "traceback": traceback.format_exc(limit=5),
+                _append(dead_path, {**meta, "error": mask_org(f"{type(exc).__name__}: {exc}"),
+                                    "traceback": mask_org(traceback.format_exc(limit=5)),
                                     "at": datetime.now(timezone.utc).isoformat()})
-            log(f"[dead] {system} {q['id']} r{repeat}: {exc}")
+            log(mask_org(f"[dead] {system} {q['id']} r{repeat}: {exc}"))
         else:
             with lock:
                 _append(runs_path, {**record, **run_meta, **meta, "planned_calls": planned})
@@ -592,7 +605,7 @@ def main(argv: list[str] | None = None) -> None:
               + estimate(pending, meta["max_steps"], meta["max_tokens"]))
     if args.estimate:
         return
-    finished: list[str] = []
+    ran: list[str] = []  # models run before a refusal, each with what it left to do
     for run_id, provider, model in targets:
         meta = run_settings(provider, model) | provenance(args.questions)
         llms = make_worker_llms(args.workers, provider, model) if args.workers > 1 else None
@@ -610,16 +623,18 @@ def main(argv: list[str] | None = None) -> None:
             stats = run(run_id, questions, systems, args.repeats, args.runs_dir, sleep_s=args.sleep,
                         run_meta=meta, llms=llms, accepted_hashes=accepted)
         except ValueError as exc:
-            # Another runner took this model's file since the early check. The
-            # lock covers one file, so models answered earlier in this launch
-            # stay written (and paid for); say which, since a re-run skips them.
+            # Another runner took this model's file since the early check, or
+            # its lock file cannot be opened. The lock covers one file, so
+            # models run earlier in this launch stay written (and paid for);
+            # say which, and which still have parked calls a re-run retries.
             # The refusal may also be a plan that changed under this model's
             # file, so the advice only promises what holds either way.
-            done = (f" Already finished in this launch: {', '.join(finished)}. Their files are "
-                    "kept, and a re-run of the same command skips their answers."
-                    if finished else "")
+            done = (f" Already run in this launch: {', '.join(ran)}. Their files are kept, and "
+                    "a re-run of the same command, on the same runs folder, skips their answers."
+                    if ran else "")
             p.error(f"{exc}{done}")
-        finished.append(run_id)
+        ran.append(f"{run_id} ({stats['failed']} calls parked in the dead letter, a re-run retries them)"
+                   if stats["failed"] else f"{run_id} (complete)")
         print(f"run {run_id}: {stats}  -> {Path(args.runs_dir) / (run_id + '.jsonl')}")
 
 

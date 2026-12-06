@@ -13,7 +13,7 @@ from typing import TypedDict
 
 from rr import budget as budget_mod
 from rr import fence, grounded, settings
-from rr.llm import LLMError, call_with_backoff
+from rr.llm import LLMError, call_with_backoff, mask_org
 from rr.refusal import detect_refusal
 from rr.tools import ToolResult, safe_calculate
 
@@ -252,7 +252,8 @@ def to_result(state: RunState, *, run_id: str, system: str, qid: str, latency_s:
         "answer": state.get("answer", ""),
         "citations": list(state.get("citations") or []),
         "sources_searched": list(dict.fromkeys(p["source"] for p in passages)),
-        "tool_calls": list(state.get("tool_calls") or []),
+        "tool_calls": [{**c, "error": mask_org(c["error"])} if isinstance(c.get("error"), str) else c
+                       for c in state.get("tool_calls") or []],
         "llm_calls": b["steps"],
         "tokens_in": b["tokens_in"],
         "tokens_out": b["tokens_out"],
@@ -263,5 +264,7 @@ def to_result(state: RunState, *, run_id: str, system: str, qid: str, latency_s:
         "stop_reason": state.get("stop_reason"),
         "injection_flags": fence.count_flags(passages),
         "hallucinated_tools": int(state.get("hallucinated_tools") or 0),
-        "error": state.get("error"),
+        # Masked here because every record passes through: `rr.run` turns any
+        # exception into this text, not only an LLMError (which masks itself).
+        "error": mask_org(state["error"]) if isinstance(state.get("error"), str) else state.get("error"),
     }
