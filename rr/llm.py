@@ -23,7 +23,18 @@ from rr import settings
 
 
 class LLMError(Exception):
-    """A model call failed in a way retrying will not fix (bad request, auth, no keys)."""
+    """A model call failed in a way retrying will not fix (bad request, auth, no keys).
+
+    The message is masked here (`mask_org`) for every raise: it often
+    carries the provider's own text, which lands in runs files, the dead
+    letter and the UI, so no raise of this class can leak an organisation id.
+    Text outside an LLMError (`_limit_reason` before it cuts, a run's record
+    in `rr.common.to_result`, the dead letter in `eval.run_compare`) is
+    masked where it is written.
+    """
+
+    def __init__(self, message: str = "", *args):
+        super().__init__(mask_org(str(message)), *(mask_org(a) if isinstance(a, str) else a for a in args))
 
 
 class TransientLLMError(LLMError):
@@ -68,15 +79,18 @@ def _retry_after(resp) -> float | None:
     return min(waits) if waits else None
 
 
-_ORG_ID = re.compile(r"\b(org_\w{6})\w+")
+# No word boundary before "org_": repr writes a newline as "\n", which glues an
+# "n" to the id (an int() or JSON error quoting the provider's value does this).
+_ORG_ID = re.compile(r"(org_\w{6})\w+")
 
 
-def _mask_org(text: str) -> str:
+def mask_org(text: str) -> str:
     """Cut every organisation id in a provider's text to its first characters.
 
     Provider error text ends up in runs files, the dead letter and the UI, and
     Groq names the organisation in its 429, 413 and other error bodies. The
-    prefix still tells two accounts apart; the full id never leaves this module.
+    prefix still tells two accounts apart. Public because every place that
+    writes such text (records, the dead letter) applies it too.
     """
     return _ORG_ID.sub(r"\1", text)
 
@@ -99,7 +113,7 @@ def _limit_reason(resp) -> str:
     if m:
         org, kind, limit, used, requested = m.groups()
         return f"{kind} used {used}/{limit}, requested {requested}, {org}"
-    return _mask_org(" ".join(text.split()))[:80]
+    return mask_org(" ".join(text.split()))[:80]
 
 
 @dataclass
@@ -312,11 +326,13 @@ class ChatLLM:
             if resp.status_code >= 500:
                 raise TransientLLMError(f"server error {resp.status_code}")
             if resp.status_code >= 400:
-                raise LLMError(f"HTTP {resp.status_code}: {_mask_org(resp.text)[:300]}")
+                # Masked before the cut, so the 300 characters hold as much of the
+                # body as possible, including a retry cue `chat` looks for.
+                raise LLMError(f"HTTP {resp.status_code}: {mask_org(resp.text)[:300]}")
             try:
                 return resp.json()
             except ValueError as exc:
-                raise LLMError(f"reply is not JSON: {_mask_org(resp.text)[:120]!r}") from exc
+                raise LLMError(f"reply is not JSON: {mask_org(resp.text)[:120]!r}") from exc
         # The fixed prefix stays first: the cloud run scripts and the dead-letter
         # reading match on it, and the per-key reasons follow.
         raise TransientLLMError("rate-limited on every configured key (429): " + "; ".join(reasons),

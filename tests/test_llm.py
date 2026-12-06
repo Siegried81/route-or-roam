@@ -333,6 +333,8 @@ TOO_LARGE_413 = (f'{{"error":{{"message":"Request too large for model `openai/gp
     (429, UNPARSED_429, TransientLLMError),  # a 429 _GROQ_LIMIT does not recognise
     (413, TOO_LARGE_413, LLMError),          # any other 4xx keeps the body
     (200, f"<html>gateway for {ORG}</html>", LLMError),  # a reply that is not JSON
+    # repr writes the newline as "\n", which glues an "n" to the id: masked before repr
+    (200, f"bad gateway\n{ORG}", LLMError),
 ])
 def test_errors_never_carry_the_full_organisation_id(monkeypatch, status, text, error):
     """Error text lands in runs files, the dead letter and the UI, so the id is cut to its prefix."""
@@ -352,3 +354,46 @@ def test_errors_never_carry_the_full_organisation_id(monkeypatch, status, text, 
     msg = str(caught.value)
     assert ORG not in msg
     assert "org_01abcd" in msg  # the prefix still tells two accounts apart
+
+
+def test_a_malformed_usage_value_does_not_leak_the_id(monkeypatch):
+    """int() quotes the bad value with repr, which writes the newline as "\\n" before the id."""
+    monkeypatch.setattr(settings, "GROQ_API_KEYS", ["k1"])
+    body = {"choices": [{"message": {"content": "x"}}], "usage": {"prompt_tokens": f"\n{ORG}"}}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: _Resp(200, body))
+    with pytest.raises(LLMError, match="malformed reply") as caught:
+        ChatLLM("groq").chat([])
+    assert ORG not in str(caught.value) and "org_01abcd" in str(caught.value)
+
+
+def test_masking_before_the_cut_keeps_a_retry_cue_in_the_message(monkeypatch):
+    """The cue sits past 300 raw characters but inside 300 once the id is cut."""
+    monkeypatch.setattr(settings, "GROQ_API_KEYS", ["k1"])
+    text = f"{ORG} " + "x" * (290 - len(ORG) - 1) + "output_parse_failed"
+    assert text.index("output_parse_failed") + len("output_parse_failed") > 300
+    sent = []
+
+    def post(url, json, headers, timeout):
+        sent.append(json)
+        return _Resp400(text) if len(sent) == 1 else _Resp(200, TEXT_BODY)
+
+    monkeypatch.setattr(requests, "post", post)
+    ChatLLM("groq").chat([{"role": "user", "content": "q"}])
+    assert len(sent) == 2  # retried once with the format reminder
+
+
+def test_every_llm_error_masks_the_organisation_id_itself():
+    """Masked in the class, so a new raise site cannot forget it."""
+    for err in (LLMError(f"x {ORG} y"), TransientLLMError(f"x {ORG} y", retry_after=2.0)):
+        assert str(err) == "x org_01abcd y"
+    assert TransientLLMError("z", retry_after=2.0).retry_after == 2.0
+
+
+def test_a_malformed_reply_error_is_masked_too(monkeypatch):
+    def broken(body):
+        raise ValueError(f"unexpected field for organization `{ORG}`")
+
+    monkeypatch.setattr(llm_mod, "parse_response", broken)
+    with pytest.raises(LLMError) as caught:
+        llm_mod._parse_or_raise({})
+    assert ORG not in str(caught.value) and "org_01abcd" in str(caught.value)

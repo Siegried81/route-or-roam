@@ -146,6 +146,50 @@ def test_a_model_taken_mid_launch_names_the_models_already_done(tmp_path, monkey
     assert not (tmp_path / "x--groq-big.jsonl").exists()
 
 
+def test_a_model_with_parked_calls_is_not_called_finished(tmp_path, monkeypatch, groq, capsys):
+    from rr.llm import TransientLLMError
+
+    def small_is_limited(system, question, *, llm=None, **kw):
+        if llm.model == "small":
+            raise TransientLLMError("rate-limited on every configured key (429)")
+        return ModelAnswer()(system, question, llm=llm, **kw)
+
+    monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: small_is_limited)
+    real_run = run_compare.run
+
+    def run_while_big_is_taken(run_id, *a, **kw):
+        if not run_id.endswith("big"):
+            return real_run(run_id, *a, **kw)
+        with run_compare.run_lock(tmp_path / f"{run_id}.jsonl"):
+            return real_run(run_id, *a, **kw)
+
+    monkeypatch.setattr(run_compare, "run", run_while_big_is_taken)
+    with pytest.raises(SystemExit):
+        run_compare.main(["--run-id", "x", "--repeats", "1", "--questions", str(_qfile(tmp_path)),
+                          "--runs-dir", str(tmp_path), "--models", "small,big"])
+    err = capsys.readouterr().err
+    assert "Already run in this launch: x--groq-small (2 calls parked" in err
+
+
+def test_a_lock_file_that_cannot_be_opened_still_lists_the_models_done(tmp_path, monkeypatch, groq, capsys):
+    monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: ModelAnswer())
+    real_run = run_compare.run
+
+    def run_with_big_lock_unopenable(run_id, *a, **kw):
+        if run_id.endswith("big"):
+            (tmp_path / f"{run_id}.lock").mkdir()  # a folder where the lock file should go
+        return real_run(run_id, *a, **kw)
+
+    monkeypatch.setattr(run_compare, "run", run_with_big_lock_unopenable)
+    with pytest.raises(SystemExit):
+        run_compare.main(["--run-id", "x", "--repeats", "1", "--questions", str(_qfile(tmp_path)),
+                          "--runs-dir", str(tmp_path), "--models", "small,big"])
+    err = capsys.readouterr().err
+    assert "cannot lock" in err and "Already run in this launch: x--groq-small (complete)" in err
+    # the hint must not send the user to an empty folder that would pay for those answers again
+    assert "copied there first" in err and "on the same runs folder" in err
+
+
 def test_cross_report_keeps_files_apart(tmp_path, monkeypatch, groq):
     fake = ModelAnswer()
     monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: fake)

@@ -47,3 +47,29 @@ def test_failures_never_raise(system):
 def test_unknown_system_is_an_error_not_an_exception():
     res = answer_question("crew", "x", run_id="r", qid="q", llm=FakeLLM([]))
     assert "unknown system" in res["error"]
+
+
+@pytest.mark.parametrize("system", ["workflow", "agent"])
+def test_an_exception_that_is_not_an_llm_error_is_masked_in_the_record(system):
+    org = "org_01abcdefghijklmnopqrstuv"
+
+    class Gateway:
+        model, provider = "m", "groq"
+
+        def chat(self, *a, **kw):
+            raise RuntimeError(f"proxy refused organization `{org}`")
+
+    res = answer_question(system, "Net sales?", run_id="r1", qid="q7", llm=Gateway())
+    assert org not in res["error"] and "org_01abcd" in res["error"]
+
+
+def test_tool_errors_in_the_record_are_masked():
+    from rr.common import to_result
+
+    org = "org_01abcdefghijklmnopqrstuv"
+    state = {"tool_calls": [{"name": "search", "args": {}, "ok": False, "error": f"tool_error: {org}"},
+                            {"name": "calculate", "args": {}, "ok": True, "error": None}]}
+    calls = to_result(state, run_id="r", system="agent", qid="q", latency_s=0.0)["tool_calls"]
+    assert calls[0]["error"] == "tool_error: org_01abcd" and calls[1]["error"] is None
+    # An error that is not text is left as it is: building the record never fails.
+    assert to_result({"error": {"code": 1}}, run_id="r", system="agent", qid="q", latency_s=0.0)["error"] == {"code": 1}

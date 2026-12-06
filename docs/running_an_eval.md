@@ -39,8 +39,10 @@ before any call (`--estimate` still works). A system listed twice in
 
 With `--models` the lock is per model. If another runner takes a later
 model's file after the launch began, the launch stops there. The models
-already answered stay written, the error lists them, and a re-run of the
-same command skips their answers.
+already run stay written and the error lists them, each marked complete or
+with its number of calls parked in the dead letter. A re-run of the same
+command on the same runs folder skips their answers and retries the parked
+calls.
 
 **Check.** The run is finished only when the file holds every expected
 record (240 for the defaults: 40 questions x 2 systems x 3 repeats), no (system, question, repeat) twice,

@@ -576,8 +576,16 @@ behind them is old.
   plan won. The API says so even when none of its qids is known (it used to
   answer "No scored records yet."). Records older than `planned_calls` and
   `plan_sha256` name no plan, so a mix of them is not detected. With
-  `--models` the lock is per model file, so a launch refused at a later model
-  keeps the earlier models' files and its error now lists them.
+  `--models` the lock is per model file. A lock already held when the launch
+  starts stops it before any call; one another runner takes later stops the
+  launch at that model, after the earlier models have run and been paid
+  for. Their files are kept and the error lists them, each marked complete
+  or with its count of parked calls, which a re-run retries. That resume
+  holds on the same runs folder: a different `--runs-dir` starts empty and
+  pays for those answers again unless their runs files are copied there
+  after every runner writing them has stopped (a copy taken mid-run misses
+  the answers written after it), and the lock errors say so. A lock file that cannot be opened is refused
+  the same way (it used to escape as a raw `OSError`, without that list).
 - **Why:** two launches with one `--run-id` could both pass the resume check
   on an empty file and write two plans into it, and the verdict then
   depended on which one wrote last. `--systems workflow,workflow` planned 2
@@ -594,16 +602,37 @@ behind them is old.
 
 ## 2026-12-06: Organisation ids cut in provider error text
 
-- **What:** every provider error that `rr/llm.py` turns into an `LLMError`
-  or `TransientLLMError` now cuts an `org_...` id to `org_` plus 6
-  characters, as the known Groq 429 message already did. That covers a 429
-  of an unknown shape, any other 4xx (a 413 "Request too large" names the
-  organisation too) and a reply that is not JSON.
+- **What:** the provider error text that `rr/llm.py` puts into an
+  `LLMError` or `TransientLLMError` now cuts an `org_...` id to `org_` plus
+  6 characters, as the known Groq 429 message already did. That covers a
+  429 of an unknown shape, any other 4xx (a 413 "Request too large" names
+  the organisation too), a reply that is not JSON and a JSON reply of the
+  wrong shape (`_parse_or_raise`, added the same day after review). After
+  that review the mask moved into `LLMError.__init__`, so every message of
+  either class is masked, including any raise added later. The mask
+  needs no word boundary before `org_`: `repr` writes a newline as `\n`,
+  which glued an "n" to the id in a non-JSON preview and in an `int()`
+  error quoting a bad `usage` value. An HTTP error body is masked before
+  its 300-character cut, the order 436a32c had and the move into the class
+  reversed, so a retry cue such as
+  `output_parse_failed` is not pushed out of the message. An exception
+  that is not an `LLMError` is masked where its text is written:
+  `rr.common.to_result` masks a record's `error` and its tool calls'
+  errors (every record, from an eval run, the API or the Streamlit app,
+  passes through it), and the dead letter masks its `error`, `traceback`
+  and log line. Files written before keep what they hold: runs files and
+  the dead letter are not rewritten, so a local `runs/` folder may still
+  hold full ids. `runs/*` is ignored by git and Docker, except the
+  published runs, which hold none.
 - **Why:** that text lands in the runs files' `error` field, the dead letter
   and the UI. A local runs file held the full Groq organisation id this way.
   It was never committed (`runs/*` is in `.gitignore` and `.dockerignore`),
   but the next file could have been. The prefix still tells two accounts
   apart.
 - **Numbers:** 511 tests before (510 pass, 1 skipped), 514 after (513 pass,
-  1 skipped). The 3 new tests failed before the change. No score changes:
-  only error text is affected.
+  1 skipped). The 3 new tests failed before the change. The review fixes
+  (malformed reply, parked calls in the `--models` list, unopenable lock
+  file, the mask in the class, records, the dead letter, an id after a
+  newline in a non-JSON reply or a bad `usage` value, the cut after the
+  mask) bring it to 525 (524 pass, 1 skipped); every new test but the class one failed
+  before its fix. No score changes: only error text is affected.
