@@ -365,6 +365,14 @@ def test_a_file_with_two_plans_gets_no_verdict(client, runs_dir):
     assert "No verdict" in body["takeaway"] and body["paired"] is None
 
 
+def test_a_file_with_two_plans_and_no_known_question_says_so(client, runs_dir):
+    rows = [_rec(s, "zz99", "x", [], plan_sha256=p * 64) for s, p in (("workflow", "p"), ("agent", "q"))]
+    (runs_dir / "mixed.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    body = client.get("/api/results", params={"run": "mixed.jsonl"}).json()
+    assert body["systems"] == {} and body["unknown_qids"] == 2
+    assert body["takeaway"].startswith("This file mixes 2 different plans")
+
+
 def test_takeaway_is_neutral_within_spread():
     sys_ = {s: {"n": 4, "overall": {"mean": m, "spread": 0.1, "repeats": 2}, "by_type": {},
                 "llm_calls": c, "p50_latency": 1.0} for s, m, c in [("workflow", 0.6, 3), ("agent", 0.65, 6)]}

@@ -37,6 +37,11 @@ runner at a time: a second launch while the first is still writing stops
 before any call (`--estimate` still works). A system listed twice in
 `--systems` counts once.
 
+With `--models` the lock is per model. If another runner takes a later
+model's file after the launch began, the launch stops there. The models
+already answered stay written, the error lists them, and a re-run of the
+same command skips their answers.
+
 **Check.** The run is finished only when the file holds every expected
 record (240 for the defaults: 40 questions x 2 systems x 3 repeats), no (system, question, repeat) twice,
 every record came from Groq and from the `--questions` file:

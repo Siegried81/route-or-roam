@@ -83,11 +83,13 @@ def takeaway(systems: dict, paired: dict | None = None, done: dict | None = None
     or calls parked in the dead letter) gets no verdict, only its progress; nor
     does a file that holds more than one plan (``done["plans"]``).
     """
-    if not systems:
-        return "No scored records yet."
+    # Before the empty check: a mixed file whose qids are all unknown has no
+    # scored system, and the mix is still the reason there is no verdict.
     if done and done.get("plans"):
         return (f"This file mixes {done['plans']} different plans. "
                 "No verdict: re-run under a new run id.")
+    if not systems:
+        return "No scored records yet."
     if done and not done["complete"]:
         return (f"Incomplete run: {done['records']} of {done['expected']} answers so far. "
                 "No verdict until every question has all its answers.")

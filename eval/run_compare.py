@@ -37,6 +37,9 @@ Why it is built this way:
 - One runner per run id: ``run`` holds an OS lock on ``runs/<run_id>.lock``
   from the resume check to its last write, so a second launch with the same
   ``--run-id`` stops before any call instead of mixing its plan into the file.
+  With ``--models`` the lock is per model file: a runner that takes a later
+  model's file mid-launch stops this launch there, after the earlier models
+  are written, and the error names them.
 - ``--models`` (or ``RR_EVAL_MODELS``) runs the same batch once per model, one
   after the other, each into its own file
   ``runs/<run_id>--<provider>-<model>.jsonl`` with its own idempotency keys. A
@@ -589,6 +592,7 @@ def main(argv: list[str] | None = None) -> None:
               + estimate(pending, meta["max_steps"], meta["max_tokens"]))
     if args.estimate:
         return
+    finished: list[str] = []
     for run_id, provider, model in targets:
         meta = run_settings(provider, model) | provenance(args.questions)
         llms = make_worker_llms(args.workers, provider, model) if args.workers > 1 else None
@@ -605,8 +609,17 @@ def main(argv: list[str] | None = None) -> None:
         try:
             stats = run(run_id, questions, systems, args.repeats, args.runs_dir, sleep_s=args.sleep,
                         run_meta=meta, llms=llms, accepted_hashes=accepted)
-        except ValueError as exc:  # another runner took this model's file since the early check
-            p.error(str(exc))
+        except ValueError as exc:
+            # Another runner took this model's file since the early check. The
+            # lock covers one file, so models answered earlier in this launch
+            # stay written (and paid for); say which, since a re-run skips them.
+            # The refusal may also be a plan that changed under this model's
+            # file, so the advice only promises what holds either way.
+            done = (f" Already finished in this launch: {', '.join(finished)}. Their files are "
+                    "kept, and a re-run of the same command skips their answers."
+                    if finished else "")
+            p.error(f"{exc}{done}")
+        finished.append(run_id)
         print(f"run {run_id}: {stats}  -> {Path(args.runs_dir) / (run_id + '.jsonl')}")
 
 

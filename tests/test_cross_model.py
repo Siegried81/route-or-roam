@@ -123,6 +123,29 @@ def test_worker_clients_carry_the_requested_model(groq):
     assert [(l.model, l.keys) for l in llms] == [("big", ["k1"]), ("big", ["k2"])]
 
 
+def test_a_model_taken_mid_launch_names_the_models_already_done(tmp_path, monkeypatch, groq, capsys):
+    # The early check passes for every model; another runner takes "big" only
+    # after "small" has been answered and written.
+    fake = ModelAnswer()
+    monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: fake)
+    real_run = run_compare.run
+
+    def run_while_big_is_taken(run_id, *a, **kw):
+        if not run_id.endswith("big"):
+            return real_run(run_id, *a, **kw)
+        with run_compare.run_lock(tmp_path / f"{run_id}.jsonl"):
+            return real_run(run_id, *a, **kw)
+
+    monkeypatch.setattr(run_compare, "run", run_while_big_is_taken)
+    with pytest.raises(SystemExit):
+        run_compare.main(["--run-id", "x", "--repeats", "1", "--questions", str(_qfile(tmp_path)),
+                          "--runs-dir", str(tmp_path), "--models", "small,big"])
+    err = capsys.readouterr().err
+    assert "another run_compare" in err and "x--groq-small" in err and "re-run" in err
+    assert {c[2] for c in fake.calls} == {"small"}
+    assert not (tmp_path / "x--groq-big.jsonl").exists()
+
+
 def test_cross_report_keeps_files_apart(tmp_path, monkeypatch, groq):
     fake = ModelAnswer()
     monkeypatch.setattr(run_compare, "_default_answer_fn", lambda: fake)

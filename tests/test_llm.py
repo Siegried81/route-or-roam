@@ -318,3 +318,37 @@ def test_all_keys_limited_names_each_keys_limit(monkeypatch):
     assert "key 1: TPD used 98000/100000, requested 500, org_01abcd" in msg
     assert "key 2: upstream says no" in msg
     assert "secret" not in msg
+
+
+# Groq names the organisation in its error bodies. Shapes from real replies,
+# with a made-up id; a short model name puts the id inside the first 80 chars.
+ORG = "org_01abcdefghijklmnopqrstuv"
+UNPARSED_429 = f"Rate limit reached for model `x` in organization `{ORG}`, please slow down"
+TOO_LARGE_413 = (f'{{"error":{{"message":"Request too large for model `openai/gpt-oss-120b` in '
+                 f'organization `{ORG}` service tier `on_demand` on tokens per minute (TPM): '
+                 f'Limit 8000, Requested 9500."}}}}')
+
+
+@pytest.mark.parametrize("status,text,error", [
+    (429, UNPARSED_429, TransientLLMError),  # a 429 _GROQ_LIMIT does not recognise
+    (413, TOO_LARGE_413, LLMError),          # any other 4xx keeps the body
+    (200, f"<html>gateway for {ORG}</html>", LLMError),  # a reply that is not JSON
+])
+def test_errors_never_carry_the_full_organisation_id(monkeypatch, status, text, error):
+    """Error text lands in runs files, the dead letter and the UI, so the id is cut to its prefix."""
+    monkeypatch.setattr(settings, "GROQ_API_KEYS", ["k1"])
+
+    class _Raw(_Resp):
+        def __init__(self):
+            super().__init__(status)
+            self.headers, self.text = {}, text
+
+        def json(self):
+            raise ValueError("not JSON")
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: _Raw())
+    with pytest.raises(error) as caught:
+        ChatLLM("groq").chat([])
+    msg = str(caught.value)
+    assert ORG not in msg
+    assert "org_01abcd" in msg  # the prefix still tells two accounts apart

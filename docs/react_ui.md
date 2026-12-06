@@ -60,7 +60,10 @@ the file shows, with each call in the dead letter counted as missing. While a ru
 incomplete there is no verdict: `paired` and `paired_sentence` are `null` and
 the page shows "incomplete: N of M answers". A file whose records come from
 more than one plan also carries `plans` (how many), is never complete, and
-gets no verdict either.
+gets no verdict either. The plans are told apart by `planned_calls` and
+`plan_sha256`. Older records store neither, so two plans mixed in such a file
+go unseen if together they fill the grid: there, a verdict does not prove the
+records share one plan.
 
 After an API restart, `/api/approve` can still resume a run that was paused
 before it: the state is in the SQLite checkpointer. That fallback only accepts
