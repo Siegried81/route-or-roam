@@ -73,6 +73,22 @@ def test_image_and_ci_use_the_same_grounded_rag_commit():
     assert docker_ref == ci_ref and re.fullmatch(r"[0-9a-f]{40}", docker_ref)
 
 
+def test_a_fetched_checkout_uses_the_tested_grounded_rag_commit():
+    """Streamlit Cloud downloads grounded-rag (RR_FETCH_GROUNDED_RAG=1): same commit as CI.
+
+    A branch name there would let the deployed app retrieve with code no run measured.
+    The default is read from the source: the imported value may come from a .env.
+    """
+    ci_ref = _yaml(".github/workflows/ci.yml")["env"]["GROUNDED_RAG_REF"]
+    source = (ROOT / "rr" / "settings.py").read_text(encoding="utf-8")
+    assert re.search(r"""getenv\(\s*["']GROUNDED_RAG_REF["']\s*,\s*["'](\w+)["']""", source).group(1) == ci_ref
+    deploy = (ROOT / "docs" / "deploy.md").read_text(encoding="utf-8")
+    assert re.findall(r'GROUNDED_RAG_REF = "(\w+)"', deploy) == [ci_ref]
+    # A copied .env.example must not pin another ref (a branch would move under the app).
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert set(re.findall(r"^#?\s*GROUNDED_RAG_REF=(\S+)", example, re.M)) == {ci_ref}
+
+
 def test_image_ci_and_lock_use_one_python():
     """The image, the CI tests and the lock target the same Python minor version.
 

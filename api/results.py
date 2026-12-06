@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from eval.report import TYPE_ORDER, aggregate, load_runs, paired_sentence
+from eval.report import TYPE_ORDER, aggregate, load_runs, paired_sentence, parked_keys
 
 RUN_NAME_RE = re.compile(r"^[\w.-]+\.jsonl$")
 # Below this gap in success (percentage points), or within the larger
@@ -71,7 +71,7 @@ def _ratio(a, b) -> float | None:
     return a / b if a is not None and b else None
 
 
-def takeaway(systems: dict, paired: dict | None = None) -> str:
+def takeaway(systems: dict, paired: dict | None = None, done: dict | None = None) -> str:
     """One sentence comparing workflow and agent, derived only from the aggregate.
 
     When both systems answered the same questions, the verdict
@@ -79,9 +79,14 @@ def takeaway(systems: dict, paired: dict | None = None) -> str:
     only called a difference when p < 0.05. Without pairs it falls back to the
     gap-versus-spread rule. The largest per-type gap is reported with its n,
     because one question can be worth 33 to 50 points in a type of 2 or 3.
+    `done` is `eval.report.completeness`: an incomplete run (a live evaluation,
+    or calls parked in the dead letter) gets no verdict, only its progress.
     """
     if not systems:
         return "No scored records yet."
+    if done and not done["complete"]:
+        return (f"Incomplete run: {done['records']} of {done['expected']} answers so far. "
+                "No verdict until every question has all its answers.")
     if not {"workflow", "agent"} <= systems.keys():
         only = next(iter(systems))
         return f"Only the {only} has scored records so far (n={systems[only]['n']}); no comparison yet."
@@ -133,13 +138,15 @@ def results_payload(runs_path: Path, questions: list[dict]) -> dict:
     `eval.report.load_runs` skips a line that does not parse, so a file still
     being appended to by a live evaluation is read up to its last complete record.
     """
-    agg = aggregate(load_runs(runs_path), questions)
+    agg = aggregate(load_runs(runs_path), questions, parked=parked_keys(runs_path))
+    complete = agg["completeness"]["complete"]
     systems = {}
     for name, m in agg["systems"].items():
         systems[name] = {
             "n": m["n"],
             "passed": m["passed"],
             "wilson": list(m["wilson"]) if m["wilson"] else None,
+            "wilson_questions": list(m["wilson_questions"]) if m["wilson_questions"] else None,
             "overall": _ms(m["overall"]),
             "by_type": {t: _ms(v) for t, v in m["by_type"].items()},
             "n_by_type": m["n_by_type"],
@@ -159,5 +166,7 @@ def results_payload(runs_path: Path, questions: list[dict]) -> dict:
     return {"run": runs_path.name, "records": sum(s["n"] for s in systems.values()),
             "unknown_qids": agg["unknown_qids"], "infra_errors": agg["infra_errors"],
             "type_order": types, "systems": systems,
-            "paired": agg["paired"], "paired_sentence": paired_sentence(agg["paired"]),
-            "takeaway": takeaway(systems, agg["paired"])}
+            "completeness": agg["completeness"],
+            "paired": agg["paired"] if complete else None,
+            "paired_sentence": paired_sentence(agg["paired"]) if complete else None,
+            "takeaway": takeaway(systems, agg["paired"], agg["completeness"])}

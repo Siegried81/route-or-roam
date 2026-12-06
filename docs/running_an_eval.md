@@ -30,10 +30,12 @@ python -m eval.check_run runs/r128e--groq-openai-gpt-oss-120b.jsonl --questions 
 **Resume.** Reuse the run id. Records already in `runs/r1--groq-openai-gpt-oss-120b.jsonl` are skipped,
 so an interrupted run picks up where it stopped. A call that fails after its
 retries goes to `runs/dead_letter.jsonl` and is retried on the next launch.
+Edited questions need a new run id: a resume on another questions file is
+refused.
 
 **Check.** The run is finished only when the file holds every expected
-record (240 for the defaults: 40 questions x 2 systems x 3 repeats), no (system, question, repeat) twice, and
-every record came from Groq:
+record (240 for the defaults: 40 questions x 2 systems x 3 repeats), no (system, question, repeat) twice,
+every record came from Groq and from the `--questions` file:
 
 ```bash
 python -m eval.check_run runs/r1--groq-openai-gpt-oss-120b.jsonl   # exit 0 only if complete; the count follows --questions (or $RR_QUESTIONS) and --repeats

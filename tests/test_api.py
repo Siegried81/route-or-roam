@@ -313,14 +313,45 @@ def test_results_aggregation_tolerates_partial_last_line(client, runs_dir):
     assert wf["p50_latency"] == 2.0 and ag["p95_latency"] == 4.0
     assert wf["tokens"] == 1100
     assert ag["top_tags"][0] == {"tag": "loop_or_budget", "count": 1}
-    # sh01 only the workflow passes, sh02 only the agent: 1 vs 1 discordant, p = 1.
-    assert body["paired"] == {"pairs": 2, "both": 0, "only_first": 1, "only_second": 1,
-                              "neither": 0, "p_value": 1.0}
-    assert "not significantly different" in body["takeaway"] and "McNemar" in body["takeaway"]
-    assert "2.0x the LLM calls" in body["takeaway"] and "n=2 each" in body["takeaway"]
     assert wf["passed"] == 2 and wf["wilson"][0] < 2 / 3 < wf["wilson"][1]
     assert wf["overall"]["spread"] is None  # one repeat: no spread, not "± 0"
-    assert wf["n_by_type"] == {"single_hop": 3} and "McNemar" in body["paired_sentence"]
+    assert wf["n_by_type"] == {"single_hop": 3}
+    # The agent has not answered sh03 yet: the figures are there, the verdict is not.
+    assert body["completeness"] == {"records": 5, "expected": 6, "repeats": 1, "complete": False}
+    assert body["takeaway"].startswith("Incomplete run: 5 of 6 answers")
+    assert "McNemar" not in body["takeaway"]
+    assert body["paired"] is None and body["paired_sentence"] is None
+
+
+def test_results_give_a_verdict_once_the_run_is_complete(client, runs_dir):
+    live = runs_dir / "live.jsonl"
+    done = live.read_text(encoding="utf-8").rsplit("\n", 1)[0] + "\n"
+    live.write_text(done + json.dumps(_rec("agent", "sh03", "500 [S1]", ["S1"], llm_calls=6)) + "\n",
+                    encoding="utf-8")
+    body = client.get("/api/results", params={"run": "live.jsonl"}).json()
+    assert body["completeness"]["complete"] and body["completeness"]["records"] == 6
+    # sh01 only the workflow passes, sh02 only the agent, sh03 both: p = 1.
+    assert body["paired"] == {"pairs": 3, "both": 1, "only_first": 1, "only_second": 1,
+                              "neither": 0, "p_value": 1.0}
+    assert "not significantly different" in body["takeaway"] and "McNemar" in body["takeaway"]
+    assert "2.0x the LLM calls" in body["takeaway"] and "McNemar" in body["paired_sentence"]
+    # One repeat: the interval over questions is the one over records.
+    wf = body["systems"]["workflow"]
+    assert wf["wilson_questions"] == wf["wilson"]
+
+
+def test_a_question_whose_calls_all_sit_in_the_dead_letter_keeps_the_run_incomplete(client, runs_dir):
+    live = runs_dir / "live.jsonl"
+    done = live.read_text(encoding="utf-8").rsplit("\n", 1)[0] + "\n"
+    live.write_text(done + json.dumps(_rec("agent", "sh03", "500 [S1]", ["S1"])) + "\n", encoding="utf-8")
+    parked = [{"run_id": "live", "system": s, "qid": "sh04", "repeat": 0, "error": "RuntimeError: 429"}
+              for s in ("workflow", "agent")]
+    parked.append({"run_id": "other", "system": "agent", "qid": "sh05", "repeat": 0, "error": "x"})
+    (runs_dir / "dead_letter.jsonl").write_text("".join(json.dumps(r) + "\n" for r in parked), encoding="utf-8")
+    body = client.get("/api/results", params={"run": "live.jsonl"}).json()
+    # sh04 has no record in the runs file at all; only the dead letter knows it was asked.
+    assert body["completeness"] == {"records": 6, "expected": 8, "repeats": 1, "complete": False}
+    assert body["takeaway"].startswith("Incomplete run: 6 of 8 answers")
 
 
 def test_takeaway_is_neutral_within_spread():

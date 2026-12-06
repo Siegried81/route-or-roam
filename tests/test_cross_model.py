@@ -137,6 +137,17 @@ def test_cross_report_keeps_files_apart(tmp_path, monkeypatch, groq):
     assert "| `x--groq-big.jsonl` | groq big | agent | 100.0% ± n/a (1/1) |" in text
     # Each file's own report follows, one heading level down.
     assert "## Results: `x--groq-small.jsonl`" in text and "### workflow" in text
+    assert "Incomplete run" not in text
+    # A call of the small model parked in the dead letter makes that run, and only it, incomplete.
+    qid = json.loads(qfile.read_text(encoding="utf-8").splitlines()[0])["id"]
+    (tmp_path / "dead_letter.jsonl").write_text(
+        json.dumps({"run_id": "x--groq-small", "system": "agent", "qid": qid, "repeat": 1}) + "\n",
+        encoding="utf-8")
+    report.main(["--runs", str(tmp_path / "x--groq-small.jsonl"), str(tmp_path / "x--groq-big.jsonl"),
+                 "--questions", str(qfile), "--out", str(out)])
+    text = out.read_text(encoding="utf-8")
+    assert text.count("Incomplete run") == 1
+    assert text.index("Incomplete run") < text.index("## Results: `x--groq-big.jsonl`")
     # One file still goes through the single-file report, unchanged.
     single = tmp_path / "one.md"
     report.main(["--runs", str(tmp_path / "x--groq-big.jsonl"), "--questions", str(qfile),

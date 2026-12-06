@@ -1,6 +1,6 @@
 # Results: `r128e--groq-openai-gpt-oss-120b.jsonl`
 
-Success = all key facts present (numbers at the precision the answer shows, and the decimals a question asks for), cited when answering, refusal exactly when expected, no forbidden string. Full definition: `eval/score.py`. Rates are mean ± sample std across repeats (n/a with one repeat); the 95% interval is a Wilson interval over all scored records (`eval/stats.py`).
+Success = all key facts present (numbers at the precision the answer shows, and the decimals a question asks for), cited when answering, refusal exactly when expected, no forbidden string. Full definition: `eval/score.py`. Rates are mean ± sample std across repeats (n/a with one repeat); the 95% interval is a Wilson interval over questions (majority over repeats, `eval/stats.py`), since repeats of one question are not independent draws.
 
 ## Workflow vs agent (paired)
 
@@ -12,7 +12,8 @@ Paired on 100 questions (majority over repeats): only the workflow passed 4, onl
 |---|---|
 | records | 200 (2 repeats) |
 | overall success | 84.5% ± 0.7 (169/200) |
-| overall success, 95% interval | 79–89% |
+| overall success, 95% interval (100 questions) | 73–88% |
+| 95% interval over records (repeats counted as independent: too narrow) | 79–89% |
 | success: single_hop | 90.9% ± 0.0 (n=44) |
 | success: multi_hop | 84.1% ± 3.2 (n=44) |
 | success: numeric | 80.6% ± 3.9 (n=36) |
@@ -34,7 +35,8 @@ Paired on 100 questions (majority over repeats): only the workflow passed 4, onl
 |---|---|
 | records | 200 (2 repeats) |
 | overall success | 75.5% ± 3.5 (151/200) |
-| overall success, 95% interval | 69–81% |
+| overall success, 95% interval (100 questions) | 58–76% |
+| 95% interval over records (repeats counted as independent: too narrow) | 69–81% |
 | success: single_hop | 86.4% ± 0.0 (n=44) |
 | success: multi_hop | 63.6% ± 6.4 (n=44) |
 | success: numeric | 80.6% ± 3.9 (n=36) |

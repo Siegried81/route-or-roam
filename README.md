@@ -96,7 +96,7 @@ python -m uvicorn api.main:app --port 8001      # React UI backend
 cd web && npm install && npm run dev            # http://localhost:5181
 python -m streamlit run app.py                  # Streamlit alternative, port 8501
 
-python -m pytest -q                             # 468 tests, offline
+python -m pytest -q                             # 486 tests, offline
 ```
 
 An eval run, its resume, its check and its report: [docs/running_an_eval.md](docs/running_an_eval.md).
@@ -115,7 +115,7 @@ in [docs/agent_sandboxing.md](docs/agent_sandboxing.md).
 
 ## Limits
 
-- Two repeats of 100 questions on one model, 9 to 22 questions per type. The 200 records of a system are 100 questions asked twice, not 200 independent draws; on the 100 questions the 95% interval is 58-76% (workflow) and 73-88% (agent). `docs/results.md` prints the narrower interval over records (69-81% and 79-89%), which treats the 200 records as independent.
+- Two repeats of 100 questions on one model, 9 to 22 questions per type. The 200 records of a system are 100 questions asked twice, not 200 independent draws; on the 100 questions the 95% interval is 58-76% (workflow) and 73-88% (agent). `docs/results.md` and the Results tab quote these; the narrower interval over records (69-81% and 79-89%) treats the 200 records as independent.
 - 60 of the 100 questions (`eval/questions_v2.jsonl`) were written and reviewed before the run and never used to tune prompts or retrieval. On the 40 older ones alone the gap is not significant: workflow 26/40, agent 31/40, p = 0.18.
 - Wrong refusals are mostly retrieval misses: one short chunk (Article 113) holds the AI Act's application dates and rarely ranks. Both systems share that retrieval.
 - `r128e` is not comparable as is with `r125e` and `r126e` (100 questions instead of 40, the agent at 4 passages per search instead of 8, 2 repeats instead of 3, older grounded-rag commits). Each record carries the code and corpus versions it ran on ([decisions](docs/decisions.md)).
