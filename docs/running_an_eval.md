@@ -31,7 +31,8 @@ python -m eval.check_run runs/r128e--groq-openai-gpt-oss-120b.jsonl --questions 
 so an interrupted run picks up where it stopped. A call that fails after its
 retries goes to `runs/dead_letter.jsonl` and is retried on the next launch.
 Edited questions need a new run id: a resume on another questions file is
-refused.
+refused, and so is one with other `--limit`, `--type`, `--systems` or
+`--repeats` flags, so a runs file always holds one plan.
 
 **Check.** The run is finished only when the file holds every expected
 record (240 for the defaults: 40 questions x 2 systems x 3 repeats), no (system, question, repeat) twice,

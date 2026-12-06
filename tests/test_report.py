@@ -234,3 +234,39 @@ def test_completeness_counts_answers_against_both_systems_and_every_repeat():
     assert agg["systems"]["workflow"]["wilson_questions"] == report.wilson(1, 2)
     solo = report.aggregate([r for r in RUNS if r["system"] == "workflow"], QS)
     assert solo["completeness"] == {"records": 4, "expected": 4, "repeats": 2, "complete": True}
+
+
+def test_a_run_read_half_way_is_not_complete_when_its_records_carry_the_plan():
+    # 2 questions x 2 systems x 3 repeats planned, only the first question answered once.
+    seen = {("workflow", "q1", 0), ("agent", "q1", 0)}
+    assert report.completeness(seen)["complete"]  # what the file alone shows
+    done = report.completeness(seen, answered=seen, planned=12)
+    assert done == {"records": 2, "expected": 12, "repeats": 1, "complete": False}
+    every = {(s, q, r) for s in ("workflow", "agent") for q in ("q1", "q2") for r in range(3)}
+    assert report.completeness(every, answered=every, planned=12)["complete"]
+
+
+def test_aggregate_reads_the_plan_from_the_records():
+    runs = [dict(r, planned_calls=12) for r in RUNS]
+    done = report.aggregate(runs, QS)["completeness"]
+    assert done["expected"] == 12 and not done["complete"]
+    assert report.aggregate([dict(r, planned_calls=8) for r in RUNS], QS)["completeness"]["complete"]
+
+
+def test_a_resume_with_a_smaller_plan_is_measured_against_that_plan():
+    first = [dict(r, planned_calls=12) for r in RUNS[:2]]
+    resumed = [dict(r, planned_calls=8) for r in RUNS[2:]]
+    assert report.aggregate(first + resumed, QS)["completeness"]["complete"]
+
+
+def test_a_plan_that_is_not_a_positive_integer_is_ignored():
+    for bad in (True, 0, -3, "8"):
+        done = report.aggregate([dict(r, planned_calls=bad) for r in RUNS], QS)["completeness"]
+        assert done == {"records": 8, "expected": 8, "repeats": 2, "complete": True}
+
+
+def test_a_file_mixing_records_with_and_without_a_plan_ignores_the_plan():
+    # Old records (no plan) for "a", then a resume that stored a plan of 4 for "b" only.
+    mixed = [r if r["qid"] == "a" else dict(r, planned_calls=4) for r in RUNS]
+    assert report.aggregate(mixed, QS)["completeness"]["expected"] == 8
+    assert report.aggregate(mixed[:7], QS)["completeness"]["complete"] is False
