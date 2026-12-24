@@ -251,7 +251,7 @@ behind them is old.
 ## 2026-11-23: grounded-rag pin moves to 3b09461
 
 - **What:** the Dockerfile and CI pin grounded-rag at 3b09461 (its `main` after
-  the 22 November audit), up from 2fad55f. Published runs keep their commit:
+  the 22 November fixes), up from 2fad55f. Published runs keep their commit:
   `r125e` on 80ef892, `r126e` on e9535b2. New runs use 3b09461.
 - **Why:** the pin had fallen behind grounded-rag's fixes. Retrieval is the same
   as 80ef892 and the system prompt is unchanged; the verifier now reads "n't"
