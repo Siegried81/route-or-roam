@@ -17,10 +17,8 @@ on:
     tags: ["v*"]          # `git tag v1.0.0 && git push --tags` -> :1.0.0 and :1
   workflow_dispatch:      # manual "Run workflow" button in the Actions tab
 
-# Read the checkout, write the GHCR package. Nothing else.
-permissions:
-  contents: read
-  packages: write
+# No permission by default; each job asks for what it needs.
+permissions: {}
 
 # A newer push to the same ref makes the running publish obsolete.
 concurrency:
@@ -29,6 +27,10 @@ concurrency:
 
 jobs:
   publish:
+    # Read the checkout, write the GHCR package. Nothing else.
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false    # one broken image must not block the others
@@ -44,6 +46,8 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
       # Buildx is required for the GitHub Actions layer cache below.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
