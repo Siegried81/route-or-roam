@@ -15,8 +15,13 @@ from rr import grounded, settings
 
 
 @pytest.fixture(autouse=True)
-def _fresh_load_cache(monkeypatch):
-    """Offline store and embedder, with no load or build failure left from or for another test."""
+def _fresh_load_cache(monkeypatch, tmp_path):
+    """Offline store and embedder, with no load or build failure left from or for another test.
+
+    The index folder is a temporary one: a failed build deletes a file from it,
+    which must never be the real index of the grounded-rag checkout.
+    """
+    monkeypatch.setattr(grounded.gr_config, "index_path", lambda corpus: tmp_path / corpus)
     monkeypatch.setattr(settings, "INGEST_ON_START", True)
     monkeypatch.setattr("rag.store.VectorStore.load", lambda path: "store")
     monkeypatch.setattr("rag.lexical.BM25Index.load", lambda path: "bm25")
@@ -79,3 +84,24 @@ def test_a_slow_build_does_not_hold_up_the_other_corpus(monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(grounded._load, ["ai_act_sections", "filings_sections"]))
     assert waited == [True]
+
+
+def test_a_build_that_breaks_while_writing_is_built_again(monkeypatch, tmp_path):
+    """Both store files on disk pass for a finished index, even with one cut short."""
+    monkeypatch.setattr(grounded, "_BUILD_RETRY_S", 0.0)
+    index = tmp_path / "ai_act_sections"
+    index.mkdir()
+    builds = []
+
+    def ingest(corpus, embedder=None):
+        builds.append(corpus)
+        (index / "vectors.npy").write_bytes(b"x")
+        (index / "store.json").write_text('{"chunks": [', encoding="utf-8")
+        if len(builds) == 1:
+            raise OSError("No space left on device")
+
+    monkeypatch.setattr("rag.ingest.ingest_corpus", ingest)  # the real ensure_index runs
+    with pytest.raises(OSError, match="No space left"):
+        grounded._load("ai_act_sections")
+    grounded._load("ai_act_sections")
+    assert len(builds) == 2

@@ -141,9 +141,10 @@ budget of 8 LLM calls.
   `verify["unsupported_numbers"]` and the retry message names them. Both
   systems pass `question` and `tool_calls` to it (`tests/test_derived_figures.py`).
 - `to_result`: projects the final state onto the result contract. A refusal,
-  a loop stop or a budget stop reached while every search of a corpus raised
-  becomes a `SearchUnavailable` error: that corpus was not read, so "not in the
-  documents" would be false.
+  a loop stop message or a budget stop message, when every search of a corpus
+  raised, becomes a `SearchUnavailable` error: that corpus was not read, so "not
+  in the documents" would be false. When the budget runs out during the workflow's
+  retry, its first checked answer is kept, and that record is scored as usual.
 
 ### 2.5 The result contract (`rr/run.py`)
 
@@ -376,9 +377,9 @@ published records: its agreement with a human reader is unmeasured.
   one repeat, or repeats made with the cache on (they replay the first answer),
   it prints `n/a`, never `± 0.0`.
 - **Sampling uncertainty**: a 95% Wilson interval over questions, a question
-  passing on a strict majority of its repeats. The report also gives the interval
-  over records, which is too narrow because repeats of one question are not
-  independent.
+  passing on a strict majority of its repeats. When the interval over records
+  differs, the report also gives it; it is too narrow, because repeats of one
+  question are not independent.
 - **Workflow vs agent**: the outcomes are paired, so the report runs an exact
   McNemar test on questions, a question counting as passed when it passed in a
   strict majority of its repeats, so both of them when there are 2
@@ -537,7 +538,7 @@ They don't say:
   calculator, an identifier like "10-K"). It costs a retry, which can end in a
   refusal.
 - Temperature is 0, but hosted models are not perfectly deterministic.
-- Real runs need grounded-rag's indexes and embedder; the 535 tests are offline.
+- Real runs need grounded-rag's indexes and embedder; the 537 tests are offline.
 
 Next: replay the `r128e` workflow refusals against the index (§9.1); a
 cross-model run on `gpt-oss-20b`, `gpt-oss-120b` and a local Ollama model (the

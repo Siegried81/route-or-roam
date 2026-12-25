@@ -645,14 +645,20 @@ behind them is old.
   script exited, so the whole site was down, Results tab included, although that
   tab needs no index.
 - **An outage is not a refusal:** when a run ends on a refusal, a loop stop
-  or a budget stop and every search of a corpus raised, the record gets a
-  `SearchUnavailable` error instead.
+  message or a budget stop message and every search of a corpus raised, the record
+  gets a `SearchUnavailable` error instead.
   Before, a visitor read "not in the documents", and an unanswerable question
   scored as passed. An eval run parks such a record in the dead letter and
   retries it. No record of `r122e`, `r125e`, `r126e` or `r128e` is in that case.
 - **Failed build:** not tried again for 30 s, so a hanging embedder costs a
-  question one timeout per corpus, not one per search.
+  question one timeout per corpus, not one per search. Its `store.json` is deleted:
+  grounded-rag takes a half-written index for a finished one and would never
+  build it again.
+- **`eval.compare_runs`:** a majority now needs every planned repeat, read from the
+  `planned_calls` each record stores. Before, a last repeat fully parked by an
+  outage left no trace, and the command gave a verdict and a p value without it.
+  The four published runs do not store that field and compare as before.
 - **Limit:** `/api/health` answers even without an index, so a green Render deploy
   does not prove that questions work. Ask one after each deploy.
-- **Tests:** 525 before, 535 after (534 pass, 1 skipped). No published number
+- **Tests:** 525 before, 537 after (536 pass, 1 skipped). No published number
   changes.

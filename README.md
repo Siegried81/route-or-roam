@@ -23,7 +23,7 @@ and the published run all use commit 3b2de9f.
 
 - **Workflow** (`rr/workflow.py`): code fixes the route, at most 4 LLM calls.
   Pick it when cost and latency must be bounded, or when every run has to follow
-  the same steps.
+  the same fixed graph (the calculation and the one retry only run when needed).
 - **Agent** (`rr/agent.py`): a ReAct agent that chooses its tools and how often.
   Pick it when questions cross several sources. It passed 14 of 20 cross-corpus
   questions (workflow: 8) and 18 of 22 multi-hop ones (workflow: 12).
@@ -105,7 +105,7 @@ python -m uvicorn api.main:app --port 8001      # React UI backend
 cd web && npm install && npm run dev            # http://localhost:5181
 python -m streamlit run app.py                  # Streamlit alternative, port 8501
 
-python -m pytest -q                             # 535 tests, offline
+python -m pytest -q                             # 537 tests, offline
 ```
 
 An eval run, its resume, its check and its report: [docs/running_an_eval.md](docs/running_an_eval.md).

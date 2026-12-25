@@ -8,7 +8,8 @@
 # persistent disk (Render) uses on every deploy. With a persistent index
 # volume (docker compose) leave it unset and run the `ingest` service once.
 # A failed build does not stop the server: rr/grounded.py tries again at the
-# first question, and the Results tab needs no index.
+# first question, and the Results tab needs no index. Its store.json is removed,
+# because grounded-rag takes a half-written index for a finished one.
 set -eu
 
 : "${GROUNDED_RAG_PATH:=/opt/grounded-rag}"
@@ -20,7 +21,8 @@ if [ "${RR_INGEST_ON_START:-0}" = "1" ]; then
     if [ ! -d "$GROUNDED_RAG_PATH/index/$corpus" ]; then
       echo "==> building grounded-rag index for $corpus"
       (cd "$GROUNDED_RAG_PATH" && python cli.py ingest --corpus "$corpus") \
-        || echo "==> index build failed for $corpus, retried at the first question" >&2
+        || { rm -f "$GROUNDED_RAG_PATH/index/$corpus/store.json"
+             echo "==> index build failed for $corpus, retried at the first question" >&2; }
     fi
   done
 fi

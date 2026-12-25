@@ -69,6 +69,8 @@ def _build_missing_index(corpus: str) -> None:
 
     grounded-rag builds it with the embedder it is configured with, so a present
     index costs nothing. A recent failure is raised again without a new attempt.
+    A failed build loses its store.json: ensure_index takes two files on disk for
+    a finished index, so one cut short would never be built again.
     """
     from rag.ingest import ensure_index
 
@@ -80,6 +82,7 @@ def _build_missing_index(corpus: str) -> None:
             ensure_index(corpus)
         except Exception as exc:
             _build_failures[corpus] = (time.monotonic(), str(exc))
+            (gr_config.index_path(corpus) / "store.json").unlink(missing_ok=True)
             raise
 
 

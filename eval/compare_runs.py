@@ -17,7 +17,7 @@ effect: read the list, not just the tally.
 
 Records are scored with `eval.score.score_record`, so the verdicts are the ones
 the report would give. Only cells present in both runs are compared, and a
-majority is only taken when all of a run's repeats are in. No LLM call.
+majority is only taken when all of a run's planned repeats are in. No LLM call.
 """
 from __future__ import annotations
 
@@ -39,25 +39,41 @@ def load_questions(path: str | Path) -> dict[str, dict]:
         return {q["id"]: q for q in map(json.loads, (ln for ln in fh if ln.strip()))}
 
 
-def load_run(path: str | Path, questions: dict[str, dict]) -> dict:
-    """Return {(system, qid, repeat): (passed, refused)}, scored like eval.report."""
-    cells = {}
+class Cells(dict):
+    """A run's {(system, qid, repeat): (passed, refused)}, with the repeats it planned."""
+
+    planned_repeats = 0
+
+
+def load_run(path: str | Path, questions: dict[str, dict]) -> Cells:
+    """Return the run's cells, scored like eval.report.
+
+    The planned repeats come from the `planned_calls` each record stores, over the
+    (system, question) pairs of the whole file: a repeat whose calls are all
+    parked in the dead letter leaves no other trace. A pair with no record yet can
+    only raise the result, which holds a majority back, never gives one early.
+    Records without `planned_calls` (older runs) leave it at 0.
+    """
+    cells, pairs, planned = Cells(), set(), 0
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             if not line.strip():
                 continue
             rec = json.loads(line)
+            pairs.add((rec["system"], rec.get("qid")))
+            planned = max(planned, rec.get("planned_calls") or 0)
             if rec.get("qid") not in questions:
                 continue
             scored = score_record(questions[rec["qid"]], rec)
             cells[(rec["system"], rec["qid"], int(rec["repeat"]))] = (
                 bool(scored["passed"]), bool(scored["refused"]))
+    cells.planned_repeats = planned // len(pairs) if pairs else 0
     return cells
 
 
-def repeats_of(cells: dict) -> int:
-    """Number of repeats a run holds (highest repeat index + 1)."""
-    return max((k[2] for k in cells), default=-1) + 1
+def repeats_of(cells: Cells) -> int:
+    """Number of repeats of a run: planned, or highest repeat index + 1 if that is more."""
+    return max(max((k[2] for k in cells), default=-1) + 1, cells.planned_repeats)
 
 
 def majority(cells: dict, questions: dict) -> dict:
@@ -103,7 +119,9 @@ def report(paths: list[str], questions: dict) -> str:
     names = [Path(p).name for p in paths]
     out = []
     for label, name, cells in zip("ABC", names, runs):
-        out.append(f"{label} = {name}: {len(cells)} records, {repeats_of(cells)} repeat(s)")
+        seen = max((k[2] for k in cells), default=-1) + 1
+        held = " (planned answers are missing, so majorities are held back)" if repeats_of(cells) > seen else ""
+        out.append(f"{label} = {name}: {len(cells)} records, {seen} repeat(s){held}")
     a, b = runs[0], runs[1]
     out.append("\n== Same cells in A and B")
     for system in SYSTEMS:

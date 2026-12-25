@@ -66,7 +66,8 @@ def test_entrypoint_builds_every_configured_corpus():
 def test_entrypoint_starts_the_server_when_the_index_build_fails(tmp_path):
     """An embedder outage must not take the whole site down."""
     stub = tmp_path / "python"
-    stub.write_text('#!/bin/sh\n[ "$1" = cli.py ] && exit 1\necho "started $*"\n', encoding="utf-8", newline="\n")
+    stub.write_text('#!/bin/sh\nif [ "$1" = cli.py ]; then mkdir -p "index/$4"; echo "{" > "index/$4/store.json"; exit 1; fi\n'
+                    'echo "started $*"\n', encoding="utf-8", newline="\n")
     stub.chmod(0o755)
     env = os.environ | {
         "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
@@ -79,6 +80,9 @@ def test_entrypoint_starts_the_server_when_the_index_build_fails(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "started -m uvicorn" in result.stdout
     assert result.stderr.count("index build failed") == len(settings.CORPORA)
+    # A half-written store.json would pass for a finished index at the first question.
+    assert len(list(tmp_path.glob("index/*"))) == len(settings.CORPORA)
+    assert not list(tmp_path.glob("index/*/store.json"))
 
 
 def test_compose_persists_the_index_where_the_image_expects_it():
