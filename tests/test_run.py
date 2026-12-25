@@ -73,3 +73,33 @@ def test_tool_errors_in_the_record_are_masked():
     assert calls[0]["error"] == "tool_error: org_01abcd" and calls[1]["error"] is None
     # An error that is not text is left as it is: building the record never fails.
     assert to_result({"error": {"code": 1}}, run_id="r", system="agent", qid="q", latency_s=0.0)["error"] == {"code": 1}
+
+
+@pytest.mark.parametrize("error, outage", [("tool_error: embedder down", True), ("invalid_args: k", False)])
+def test_only_a_broken_search_turns_a_refusal_into_an_error(error, outage):
+    from eval.run_compare import INFRA_ERROR_PREFIX
+    from rr.common import to_result
+
+    state = {"refused": True, "answer": "refusal", "passages": [],
+             "tool_calls": [{"name": "search_documents", "args": {}, "ok": False, "error": error}]}
+    res = to_result(state, run_id="r", system="agent", qid="q", latency_s=0.0)
+    assert res["refused"] is not outage
+    # The eval harness must recognise it as an outage, so the call is retried.
+    assert str(res["error"]).startswith(INFRA_ERROR_PREFIX) is outage
+
+
+@pytest.mark.parametrize("calls, sources, outage", [
+    # The other corpus answered, but this one was never read.
+    ([("ai_act_sections", False), ("filings_sections", True)], ["05_mdna.txt"], True),
+    # The same corpus was read on a second try and held nothing: a real refusal.
+    ([("ai_act_sections", False), ("ai_act_sections", True)], [], False),
+])
+def test_an_outage_is_judged_per_corpus(calls, sources, outage):
+    from rr.common import to_result
+
+    state = {"refused": True, "answer": "refusal",
+             "passages": [{"sid": "S1", "source": s, "text": "net sales"} for s in sources],
+             "tool_calls": [{"name": "search_documents", "args": {"corpus": corpus}, "ok": ok,
+                             "error": None if ok else "tool_error: embedder down"} for corpus, ok in calls]}
+    res = to_result(state, run_id="r", system="agent", qid="q", latency_s=0.0)
+    assert (res["error"] is not None) is outage and res["refused"] is not outage

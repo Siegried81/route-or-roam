@@ -24,8 +24,7 @@ behind them is old.
   build at start, uvicorn on `$PORT`), `docker-compose.yml`, `render.yaml`.
 - **Why:** route-or-roam reaches grounded-rag through `sys.path` and uses its
   corpora and indexes, so a checkout at a known ref is the deployment, not a pip
-  install. The Render blueprint is written from the platform's docs, not from a
-  deploy: the first deploy is its test. Rebuilding the indexes on every start
+  install. Rebuilding the indexes on every start
   costs embedding calls, fine for two small corpora.
 
 ## 2026-10-11: Eval set relabelled against the full AI Act
@@ -157,8 +156,8 @@ behind them is old.
   with LLM runs.
 - **Interval:** `eval/report.py` computes the Wilson interval over all records
   when the cache is off. Three repeats of 40 questions are not 120 independent
-  draws, so the README also gives it on the 40 questions. Whether the report
-  should count questions is open.
+  draws, so the README also gives it on the 40 questions. Since 2026-12-06 the
+  report counts questions first.
 
 ## 2026-11-16: Calculator results and the question's own numbers pass the figure check
 
@@ -242,8 +241,7 @@ behind them is old.
   (`r120e` to `r124e`, `s120*`) are summarised in the deep dive. The records and
   reports of `r125e` and `r126e` are un-ignored in `.gitignore`, so the
   README's figures can be recomputed from the repository.
-- **Why:** short docs and one decision log. A figure nobody can recompute is a
-  claim, not a result.
+- **Why:** short docs, one decision log, and figures anyone can check.
 - **Tests:** 287 to 291: the agent's call to `check_answer` (question and tool
   calls) is pinned, and so is the private `rag.verify._numbers` that
   `rr/grounded.py` imports; `eval/compare_runs.py` has two offline tests.
@@ -271,9 +269,8 @@ behind them is old.
   the workflow always searches at 4. So the agent's lead mixes the loop with
   twice the depth. `RR_MAX_SEARCH_K=4` separates them. Raising `RR_MAX_TOKENS`
   instead would break the shared budget.
-- **State:** nothing published changes. The ablation is not run yet (about 1M
-  Groq tokens for 120 agent records). If the lead holds, the loop explains it;
-  if it vanishes, retrieval depth does and the README must say so.
+- **Outcome:** `r128e` ran the agent at k=4 and its lead held, so twice the
+  passages per search does not explain it (2026-11-29 entry).
 
 ## 2026-11-23: Runs record their code, and cost is per correct answer
 
@@ -636,3 +633,26 @@ behind them is old.
   newline in a non-JSON reply or a bad `usage` value, the cut after the
   mask) bring it to 525 (524 pass, 1 skipped); every new test but the class one failed
   before its fix. No score changes: only error text is affected.
+
+## 2026-12-25: The server starts even when the embedder is down
+
+- **What:** `docker/entrypoint.sh` starts the API when an index build fails, and
+  `rr/grounded.py` builds the index at the first question that needs it, under a
+  lock per corpus, since the workflow searches one corpus from several threads. The CI
+  smoke test fails when a build failed. Render uses the paid
+  `nvidia/nemotron-3.5-embed-1b` instead of its `:free` version.
+- **Why:** on 2026-12-24 OpenRouter answered 400 for the `:free` model. The
+  script exited, so the whole site was down, Results tab included, although that
+  tab needs no index.
+- **An outage is not a refusal:** when a run ends on a refusal, a loop stop
+  or a budget stop and every search of a corpus raised, the record gets a
+  `SearchUnavailable` error instead.
+  Before, a visitor read "not in the documents", and an unanswerable question
+  scored as passed. An eval run parks such a record in the dead letter and
+  retries it. No record of `r122e`, `r125e`, `r126e` or `r128e` is in that case.
+- **Failed build:** not tried again for 30 s, so a hanging embedder costs a
+  question one timeout per corpus, not one per search.
+- **Limit:** `/api/health` answers even without an index, so a green Render deploy
+  does not prove that questions work. Ask one after each deploy.
+- **Tests:** 525 before, 535 after (534 pass, 1 skipped). No published number
+  changes.

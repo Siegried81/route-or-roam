@@ -235,14 +235,43 @@ def verify_feedback(verify: dict) -> str:
               f"or reply exactly: {grounded.REFUSAL_MESSAGE}")
 
 
+#: Prefix of a record's error when a run got no answer and no search could read a corpus.
+SEARCH_ERROR_PREFIX = "SearchUnavailable"
+SEARCH_DOWN_MESSAGE = ("The document search is unavailable right now, so this question was not "
+                       "answered. Please try again in a minute.")
+
+
 def stop_updates(stop_reason: str | None) -> dict:
     """Final answer fields when a run stops on its budget or a loop instead of answering."""
     message = LOOP_MESSAGE if stop_reason == "loop" else BUDGET_MESSAGE
     return {"answer": message, "refused": False, "cited_refusal": False, "citations": []}
 
 
+def _search_outage(state: RunState) -> dict:
+    """Error fields for a run that ended without an answer because a search broke, else nothing.
+
+    Judged per corpus: one where a search raised and none succeeded was never
+    read, so "not in the documents" would be false, and an unanswerable question
+    would score as passed during an outage. A search that worked on a later try
+    clears its corpus. A loop or budget stop counts like a refusal: a model that
+    keeps asking again for a broken search is not the one at fault.
+    """
+    unanswered = state.get("refused") or state.get("answer") in (LOOP_MESSAGE, BUDGET_MESSAGE)
+    if not unanswered or state.get("error"):
+        return {}
+    searches = [c for c in state.get("tool_calls") or [] if c.get("name") == "search_documents"]
+    read = {c["args"].get("corpus") for c in searches if c.get("ok")}
+    for call in searches:
+        error = str(call.get("error") or "")
+        if error.startswith("tool_error") and call["args"].get("corpus") not in read:
+            return {"error": f"{SEARCH_ERROR_PREFIX}: {error}", "answer": SEARCH_DOWN_MESSAGE,
+                    "refused": False, "cited_refusal": False}
+    return {}
+
+
 def to_result(state: RunState, *, run_id: str, system: str, qid: str, latency_s: float) -> dict:
     """Project a final state onto the answer_question result contract."""
+    state = {**state, **_search_outage(state)}
     b = state.get("budget") or budget_mod.new_budget()
     passages = state.get("passages") or []
     return {

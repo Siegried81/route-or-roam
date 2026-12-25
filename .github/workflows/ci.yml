@@ -91,3 +91,5 @@ jobs:
           done
           docker logs rr
           curl -sf http://localhost:8001/api/health
+          # The server starts even when an index build fails, so check that too.
+          if docker logs rr 2>&1 | grep "index build failed"; then exit 1; fi

@@ -163,3 +163,15 @@ def test_last_call_does_not_present_a_rejected_calculation_as_a_result():
     _, fake = _run(searches + [bad, GOOD])
     body = "\n".join(str(m["content"]) for m in fake.requests[-1]["messages"])
     assert "Calculator result" not in body
+
+
+def test_repeating_a_broken_search_ends_as_an_outage_not_as_a_loop(monkeypatch):
+    # The model asks again because the search failed: that says nothing about the agent.
+    def broken(query, corpus, k):
+        raise RuntimeError("embedder down")
+
+    monkeypatch.setattr("rr.grounded.search_corpus", broken)
+    res, _ = _run([tool_reply(SEARCH)] * 3)
+    assert res["stop_reason"] == "loop"
+    assert res["error"].startswith("SearchUnavailable: tool_error: embedder down")
+    assert res["answer"] != LOOP_MESSAGE

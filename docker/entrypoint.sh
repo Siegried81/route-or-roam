@@ -7,6 +7,8 @@
 # or sentence_transformers) to be reachable, and it is what a platform with no
 # persistent disk (Render) uses on every deploy. With a persistent index
 # volume (docker compose) leave it unset and run the `ingest` service once.
+# A failed build does not stop the server: rr/grounded.py tries again at the
+# first question, and the Results tab needs no index.
 set -eu
 
 : "${GROUNDED_RAG_PATH:=/opt/grounded-rag}"
@@ -17,7 +19,8 @@ if [ "${RR_INGEST_ON_START:-0}" = "1" ]; then
   for corpus in $RR_CORPORA; do
     if [ ! -d "$GROUNDED_RAG_PATH/index/$corpus" ]; then
       echo "==> building grounded-rag index for $corpus"
-      (cd "$GROUNDED_RAG_PATH" && python cli.py ingest --corpus "$corpus")
+      (cd "$GROUNDED_RAG_PATH" && python cli.py ingest --corpus "$corpus") \
+        || echo "==> index build failed for $corpus, retried at the first question" >&2
     fi
   done
 fi

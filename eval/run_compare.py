@@ -15,7 +15,8 @@ Why it is built this way:
   resume retries it. A record that comes back with its own ``error`` field is a
   result (the system failed gracefully) and is kept and scored as such, except
   a ``TransientLLMError`` (rate limit, 5xx or network failure that outlasted
-  the backoff): it says nothing about the system and would count against the
+  the backoff) or a ``SearchUnavailable`` (no answer while a corpus could
+  not be searched): it says nothing about the system and would count against the
   one that makes more calls, so it is parked in the dead letter like an
   exception and retried on resume.
 - Raw records are stored unscored; ``eval.report`` scores them against
@@ -101,8 +102,9 @@ def load_questions(path: Path = QUESTIONS_PATH, qtype: str | None = None, limit:
     return questions[:limit] if limit else questions
 
 
-#: Prefix ``rr.common.llm_step`` gives a transient failure stored in a record's error.
-INFRA_ERROR_PREFIX = "TransientLLMError"
+#: Prefixes of a record's error that mean an outage, not an answer: a transient LLM
+#: failure (``rr.common.llm_step``) and a broken search (``rr.common.SEARCH_ERROR_PREFIX``).
+INFRA_ERROR_PREFIX = ("TransientLLMError", "SearchUnavailable")
 
 
 def record_key(system: str, qid: str, repeat: int, run_id: str) -> str:
