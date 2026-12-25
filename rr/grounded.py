@@ -9,6 +9,8 @@ other rr modules import grounded-rag names from here.
 from __future__ import annotations
 
 import sys
+import threading
+import time
 from functools import lru_cache
 
 from rr import settings
@@ -52,6 +54,37 @@ __all__ = [
     "VERIFY_MIN_GROUNDING", "search_corpus", "list_corpus_sections", "verify", "figures_in",
 ]
 
+# The workflow searches in parallel, and lru_cache lets concurrent first calls
+# through: without this, each would build (and pay for) the same missing index.
+# One lock per corpus, so a slow build does not hold up the other one.
+_BUILD_LOCKS = {corpus: threading.Lock() for corpus in settings.CORPORA}
+# A failed build is not tried again for this long: a hanging embedder would
+# otherwise make every search of a question wait for its own timeout in turn.
+_BUILD_RETRY_S = 30.0
+_build_failures: dict[str, tuple[float, str]] = {}
+
+
+def _build_missing_index(corpus: str) -> None:
+    """Build a corpus's index if its files are missing, one build at a time per corpus.
+
+    grounded-rag builds it with the embedder it is configured with, so a present
+    index costs nothing. A recent failure is raised again without a new attempt.
+    A failed build loses its store.json: ensure_index takes two files on disk for
+    a finished index, so one cut short would never be built again.
+    """
+    from rag.ingest import ensure_index
+
+    with _BUILD_LOCKS[corpus]:
+        failed_at, reason = _build_failures.get(corpus, (None, ""))
+        if failed_at is not None and time.monotonic() - failed_at < _BUILD_RETRY_S:
+            raise RuntimeError(f"index build for {corpus} just failed: {reason}")
+        try:
+            ensure_index(corpus)
+        except Exception as exc:
+            _build_failures[corpus] = (time.monotonic(), str(exc))
+            (gr_config.index_path(corpus) / "store.json").unlink(missing_ok=True)
+            raise
+
 
 @lru_cache(maxsize=None)
 def _load(corpus: str):
@@ -66,11 +99,7 @@ def _load(corpus: str):
     from rag.store import VectorStore
 
     if settings.INGEST_ON_START:
-        # grounded-rag builds the index only when its files are missing, with
-        # the embedder it is configured with, so a present index costs nothing.
-        from rag.ingest import ensure_index
-
-        ensure_index(corpus)
+        _build_missing_index(corpus)
     store = VectorStore.load(gr_config.index_path(corpus))
     try:
         bm25 = BM25Index.load(gr_config.bm25_path(corpus))

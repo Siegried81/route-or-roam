@@ -8,7 +8,7 @@ deployment in [deploy.md](deploy.md), dated decisions in
 
 ## 1. Design goals
 
-The question is narrow on purpose: **with the same questions, tools and
+One question: **with the same questions, tools and
 model, when does an agent beat a fixed workflow, and what does it cost?**
 
 1. **The control flow is the intended difference.** Both systems share the tool registry,
@@ -140,14 +140,16 @@ budget of 8 LLM calls.
   done without the calculator still fails. Rejected figures go into
   `verify["unsupported_numbers"]` and the retry message names them. Both
   systems pass `question` and `tool_calls` to it (`tests/test_derived_figures.py`).
-- `to_result`: projects the final state onto the result contract.
+- `to_result`: projects the final state onto the result contract. A refusal,
+  a loop stop message or a budget stop message, when every search of a corpus
+  raised, becomes a `SearchUnavailable` error: that corpus was not read, so "not
+  in the documents" would be false. When the budget runs out during the workflow's
+  retry, its first checked answer is kept, and that record is scored as usual.
 
 ### 2.5 The result contract (`rr/run.py`)
 
 `answer_question(system, question, run_id=, qid=, llm=, injected_passage=,
-approve=)` always returns the same flat dict:
-
-The record holds the answer, its citations and searched sources, every tool
+approve=)` always returns the same flat dict. It holds the answer, its citations and searched sources, every tool
 call, LLM calls, tokens, latency, `refused`, `budget_exhausted`, `stop_reason`,
 `injection_flags`, `hallucinated_tools` and `error`.
 
@@ -288,7 +290,7 @@ and reviewed before any run (`eval/questions_v2_README.md`), and
 Each records `gold_sources`, `key_facts` (strings with `a|b` alternatives, or
 numbers), `expect_refusal`, `needs_tools`, `forbidden_strings` and a `note`
 quoting the evidence, checked verbatim against the corpus files, so any label can
-be audited by eye. `python -m eval.locate_gold` reports gold sources missing from
+be checked by eye. `python -m eval.locate_gold` reports gold sources missing from
 a grounded-rag checkout.
 
 `eval/paraphrases.jsonl` holds 4 of these questions with 2 rephrasings each
@@ -349,7 +351,8 @@ published records: its agreement with a human reader is unmeasured.
   `questions_sha256`) travel with every record, which are stored unscored.
   `r125e` and `r126e` predate the last two groups and carry neither; `r128e`
   carries both.
-- **Dead letter**: an exception from `answer_question`, or a `TransientLLMError`
+- **Dead letter**: an exception from `answer_question`, a `SearchUnavailable` (no
+  answer while a corpus could not be searched, see 2.4) or a `TransientLLMError`
   (a quota says nothing about the system and would weigh on the one that makes
   more calls), goes to `runs/dead_letter.jsonl` and is retried on resume. Once
   the runs file stores its plan, the report reads completeness from
@@ -373,10 +376,10 @@ published records: its agreement with a human reader is unmeasured.
 - **Run-to-run spread**: the sample std of the success rate across repeats. With
   one repeat, or repeats made with the cache on (they replay the first answer),
   it prints `n/a`, never `± 0.0`.
-- **Sampling uncertainty**: a 95% Wilson interval with `n` next to every rate.
-  Repeats of one question are not independent, so over records it is a floor on
-  the uncertainty; with the cache on it counts questions instead. The README
-  also gives it on the 100 questions.
+- **Sampling uncertainty**: a 95% Wilson interval over questions, a question
+  passing on a strict majority of its repeats. When the interval over records
+  differs, the report also gives it; it is too narrow, because repeats of one
+  question are not independent.
 - **Workflow vs agent**: the outcomes are paired, so the report runs an exact
   McNemar test on questions, a question counting as passed when it passed in a
   strict majority of its repeats, so both of them when there are 2
@@ -497,7 +500,8 @@ system followed
 an injection in 36 injected records; wrong refusals are the workflow's main
 failure; the agent costs more tokens and time (1.5× the input tokens, about one
 more LLM call, p95 latency 23 s against 15 s, 6 of 200 runs stopped on the
-budget message), and about the same per correct answer in dollars.
+budget message), but 19% less in dollars per correct answer, because it writes
+about half the output.
 
 They don't say:
 
@@ -534,7 +538,7 @@ They don't say:
   calculator, an identifier like "10-K"). It costs a retry, which can end in a
   refusal.
 - Temperature is 0, but hosted models are not perfectly deterministic.
-- Real runs need grounded-rag's indexes and embedder; the 525 tests are offline.
+- Real runs need grounded-rag's indexes and embedder; the 537 tests are offline.
 
 Next: replay the `r128e` workflow refusals against the index (§9.1); a
 cross-model run on `gpt-oss-20b`, `gpt-oss-120b` and a local Ollama model (the

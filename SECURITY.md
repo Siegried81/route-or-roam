@@ -21,16 +21,17 @@ and credited in the fix unless you prefer otherwise.
 ## Secrets
 
 Every key and token is read from a local `.env` that git ignores; `.env.example`
-lists the names with empty values. A credential that appears in this
-repository's history is a vulnerability in its own right: report it the same
-way, and it will be revoked rather than merely deleted.
+lists the names with empty values. If you find a credential in
+this repository's history, report it the same way. It will be revoked, since
+deleting it from the files would not be enough.
 
 ## What is in scope here
 
-- Side effects (saving a report) pause the agent with `interrupt()` and resume
-  only after approval; the approval endpoint is protected by `RR_APPROVE_TOKEN`.
-- In scope: an approval without the token, an agent run that escapes its step
-  or token budget, a tool call outside the declared schema, and prompt
-  injection through retrieved documents.
-- Long evaluation runs and unattended coding agents run in a Docker sandbox;
-  the rules they follow are in [docs/agent_sandboxing.md](docs/agent_sandboxing.md).
+- An approval without the token. Saving a report pauses the agent until a human
+  approves, and `RR_APPROVE_TOKEN` protects the approval endpoint.
+- An agent run that escapes its step or token budget.
+- A tool call outside the declared schema.
+- Prompt injection through retrieved documents.
+
+Long evaluation runs and unattended coding agents run in a Docker sandbox;
+the rules they follow are in [docs/agent_sandboxing.md](docs/agent_sandboxing.md).

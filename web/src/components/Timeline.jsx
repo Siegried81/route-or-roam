@@ -14,7 +14,7 @@ const KIND = {
   trigger: { label: "Trigger", icon: "▶" },
 };
 
-export default function Timeline({ steps, system }) {
+export default function Timeline({ steps, system, failed }) {
   if (!steps || steps.length === 0) return <p className="hint">No steps recorded.</p>;
   // Agent: an assistant turn and the tool calls it requested form one loop iteration.
   let turn = 0;
@@ -38,7 +38,7 @@ export default function Timeline({ steps, system }) {
                   {s.tokens > 0 && <span className="mini">{fmt.int(s.tokens)} tok</span>}
                 </span>
               </div>
-              <StepDetail step={s} />
+              <StepDetail step={s} failed={failed} />
               {s.tool_calls.map((c, j) => <ToolCard key={j} call={c} />)}
               {s.kind === "tool" && s.detail.observation && (
                 <details className="observation">
@@ -59,7 +59,7 @@ export default function Timeline({ steps, system }) {
   );
 }
 
-function StepDetail({ step }) {
+function StepDetail({ step, failed }) {
   const d = step.detail || {};
   switch (step.kind) {
     case "plan":
@@ -94,7 +94,7 @@ function StepDetail({ step }) {
         <div className="detail">
           <span className={`badge ${v.ok ? "ok" : "warn"}`}>{v.ok ? "verified" : "failed"}</span>
           {v.grounding !== undefined && <span className="mini">grounding {fmt.num(v.grounding, 2)}</span>}
-          {d.refused && <span className="badge info">refusal</span>}
+          {d.refused && !failed && <span className="badge info">refusal</span>}
           {v.invalid_citations && v.invalid_citations.length > 0 && (
             <span className="badge warn">invalid citations {v.invalid_citations.join(", ")}</span>
           )}

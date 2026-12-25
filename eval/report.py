@@ -202,7 +202,8 @@ def aggregate(runs: list[dict], questions: list[dict], verdicts: dict[str, dict]
     Records whose qid is no longer in questions.jsonl are counted in
     ``unknown_qids`` and left out, instead of being scored against nothing.
     Records whose error is a ``TransientLLMError`` (a 429, 5xx or network
-    failure that outlasted the backoff) are counted in ``infra_errors`` and
+    failure that outlasted the backoff) or a ``SearchUnavailable`` (no answer
+    while a corpus could not be searched) are counted in ``infra_errors`` and
     left out too: they say nothing about the system, and scoring them would
     count the quota against the system that makes more calls. New runs never
     store them (``eval.run_compare`` parks them in the dead letter); files
@@ -341,7 +342,7 @@ def _pct(ms: tuple, n: int | None = None) -> str:
 
 def _ci(interval) -> str:
     """Format a Wilson (low, high) interval in percent."""
-    return "n/a" if interval is None else f"{100 * interval[0]:.0f}–{100 * interval[1]:.0f}%"
+    return "n/a" if interval is None else f"{100 * interval[0]:.0f}-{100 * interval[1]:.0f}%"
 
 
 def paired_sentence(paired: dict | None) -> str | None:
@@ -373,7 +374,7 @@ def render_markdown(agg: dict, runs_name: str, png_note: str) -> str:
         lines += [f"> {agg['unknown_qids']} record(s) skipped: qid not in questions.jsonl.", ""]
     if agg.get("infra_errors"):
         lines += [f"> {agg['infra_errors']} record(s) left out: rate limit or provider outage "
-                  "(`TransientLLMError`), not an answer.", ""]
+                  "(`TransientLLMError`, `SearchUnavailable`), not an answer.", ""]
     if agg.get("cached_repeats"):
         lines += ["> The LLM cache was on: repeats replay the first answer, so there is no "
                   "run-to-run spread to report (n/a). Set `RR_LLM_CACHE=0` to measure it.", ""]

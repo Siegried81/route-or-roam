@@ -8,9 +8,13 @@ Render service silently. Every check here is offline and takes milliseconds.
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 from api.main import app
@@ -56,6 +60,29 @@ def test_entrypoint_builds_every_configured_corpus():
     match = re.search(r"RR_CORPORA:=([^}]+)\}", script)
     assert match, "entrypoint.sh must declare a default for RR_CORPORA"
     assert set(match.group(1).split()) == set(settings.CORPORA)
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="no sh on this machine")
+def test_entrypoint_starts_the_server_when_the_index_build_fails(tmp_path):
+    """An embedder outage must not take the whole site down."""
+    stub = tmp_path / "python"
+    stub.write_text('#!/bin/sh\nif [ "$1" = cli.py ]; then mkdir -p "index/$4"; echo "{" > "index/$4/store.json"; exit 1; fi\n'
+                    'echo "started $*"\n', encoding="utf-8", newline="\n")
+    stub.chmod(0o755)
+    env = os.environ | {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "GROUNDED_RAG_PATH": tmp_path.as_posix(),
+        "RR_INGEST_ON_START": "1",
+        "RR_CORPORA": " ".join(settings.CORPORA),
+    }
+    script = (ROOT / "docker" / "entrypoint.sh").as_posix()
+    result = subprocess.run(["sh", script], env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert "started -m uvicorn" in result.stdout
+    assert result.stderr.count("index build failed") == len(settings.CORPORA)
+    # A half-written store.json would pass for a finished index at the first question.
+    assert len(list(tmp_path.glob("index/*"))) == len(settings.CORPORA)
+    assert not list(tmp_path.glob("index/*/store.json"))
 
 
 def test_compose_persists_the_index_where_the_image_expects_it():
@@ -186,11 +213,6 @@ def test_lock_satisfies_grounded_rag_requirements():
     Skipped locally when git or that commit is missing; on CI (CI is set) a skip
     would hide a stale lock, so it fails instead.
     """
-    import os
-    import subprocess
-
-    import pytest
-
     ref = _yaml(".github/workflows/ci.yml")["env"]["GROUNDED_RAG_REF"]
     try:
         result = subprocess.run(

@@ -59,7 +59,7 @@ export default function RunColumn({ system, result, state, budget }) {
       )}
 
       <h3 className="section-title">Trace</h3>
-      <Timeline steps={result.trace} system={system} passages={result.passages} />
+      <Timeline steps={result.trace} failed={Boolean(r.error)} system={system} passages={result.passages} />
     </section>
   );
 }

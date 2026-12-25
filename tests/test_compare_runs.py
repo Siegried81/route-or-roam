@@ -53,3 +53,27 @@ def test_report_prints_the_tally_and_the_paired_counts(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "workflow only 0, agent only 1, McNemar p = 1.0000" in text
     assert "same verdict 2/2" in text
+
+
+def test_no_verdict_while_a_whole_planned_repeat_is_parked(tmp_path):
+    """Three repeats planned, the last one parked by an outage: P then x can still go either way."""
+    pairs = [(s, q) for s in ("workflow", "agent") for q in QUESTIONS]
+    done = {k: "PPP" for k in pairs}
+    parked = {k: "Px" for k in pairs}
+    a, c = tmp_path / "a.jsonl", tmp_path / "c.jsonl"
+    _write(a, done, 3)
+    _write(c, parked, 2)
+    c.write_text("".join(json.dumps({**json.loads(line), "planned_calls": 12}) + "\n"
+                         for line in c.read_text(encoding="utf-8").splitlines()), encoding="utf-8")
+
+    cells = compare_runs.load_run(c, QUESTIONS)
+    assert compare_runs.repeats_of(cells) == 3
+    assert compare_runs.majority(cells, QUESTIONS) == {}
+    assert compare_runs.pattern(cells, "agent", "q1") == "Px."
+    text = compare_runs.report([str(a), str(c)], QUESTIONS)
+    assert text.count("McNemar") == 1  # A's only
+    assert "c.jsonl: 8 records, 2 repeat(s) (planned answers are missing" in text
+    assert text.count("held back") == 1
+    # Scoring a subset of the run's questions does not change what was planned.
+    one = {"q1": QUESTIONS["q1"]}
+    assert compare_runs.repeats_of(compare_runs.load_run(c, one)) == 3

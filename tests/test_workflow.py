@@ -136,6 +136,14 @@ def test_search_retrieval_error_is_reported_per_call(monkeypatch):
     monkeypatch.setattr(grounded, "search_corpus", broken)
     res, _ = _run([PLAN, "no sources"])
     assert res["tool_calls"][0]["error"].startswith("tool_error: embedder down")
+    # Nothing was searched, so "not in the documents" would be false: an error, not a refusal.
+    assert res["error"].startswith("SearchUnavailable: tool_error: embedder down")
+    assert not res["refused"] and "unavailable" in res["answer"]
+
+
+def test_an_empty_search_that_ran_is_still_a_refusal(monkeypatch):
+    monkeypatch.setattr(grounded, "search_corpus", lambda query, corpus, k: [])
+    res, _ = _run([PLAN, "no sources"])
     assert res["refused"] and res["error"] is None
 
 

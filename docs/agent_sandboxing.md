@@ -7,8 +7,8 @@ sandbox, a microVM with its own kernel, filesystem, network and Docker Engine,
 on the laptop or in Docker's cloud. Inside it the agent can install packages,
 start services and build images without asking at each step.
 
-A sandbox lowers the risk; it does not remove it. The realistic failures here
-are not a VM escape but three quieter ones:
+A sandbox lowers the risk without removing it. Three failures are more likely
+here than a VM escape:
 
 - a key or token present in the sandbox leaks;
 - the agent writes a file that a trusted tool outside the sandbox later runs,
@@ -58,4 +58,4 @@ allowlist, a whitelisted calculator, a fence around retrieved text, a budget
 of 8 calls and 12,000 tokens, and human approval before it writes a file
 ([deep dive](technical_deep_dive.md)). Those limit what the model can do
 through its tools. The sandbox limits what anything running in the process can
-do to the machine around it. Neither replaces the other.
+do to the machine around it.

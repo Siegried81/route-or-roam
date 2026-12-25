@@ -19,8 +19,8 @@ request, in three jobs:
   block below.
 - **web**: `npm ci && npm run build` on Node 26, the version of the image.
 - **docker**: builds the image, starts it with the fake embedder
-  (`RR_INGEST_ON_START=1 EMBED_PROVIDER=fake`, no key) and waits for
-  `/api/health`.
+  (`RR_INGEST_ON_START=1 EMBED_PROVIDER=fake`, no key), waits for
+  `/api/health` and fails if an index build failed.
 
 Actions are pinned to commit SHAs. Dependabot (`.github/dependabot.yml`) opens
 one grouped PR a month per ecosystem (pip, npm, Actions, base images); majors
@@ -93,12 +93,17 @@ there, so it sets `EMBED_PROVIDER=hosted` and `RR_INGEST_ON_START=1`, which
 builds the indexes on every start with the hosted embedder named in the
 dashboard (`HOSTED_EMBED_BASE_URL`, `HOSTED_EMBED_MODEL`,
 `HOSTED_EMBED_API_KEY`), plus `GROQ_API_KEY`. `RR_APPROVE_TOKEN` is generated
-by Render and typed once into the approval dialog. Render has no runs
-volume, so the image carries the published runs (the `!runs/*.jsonl` lines of
-`.gitignore`, repeated in `.dockerignore`) and the Results tab opens on the
-latest one. CI builds and smoke-tests
-this image; the Render deploy itself is not exercised, so the first deploy is
-its test.
+by Render and typed once into the approval dialog.
+
+The embedding model on Render is `nvidia/nemotron-3.5-embed-1b` through
+OpenRouter, the paid version: the `:free` one can answer 400, and no index gets
+built. If the embedder is down at start, the site still comes up and the index
+build is tried again at the first question.
+
+Render has no runs volume, so the image carries the published runs (the
+`!runs/*.jsonl` lines of `.gitignore`, repeated in `.dockerignore`) and the
+Results tab opens on the latest one. CI builds and smoke-tests this image but
+does not exercise the Render deploy, so check the site after each one.
 
 ## Streamlit Community Cloud
 
@@ -113,7 +118,7 @@ GROUNDED_RAG_REF = "3b2de9faa11963c770255e670e098a49fc2823fa"  # optional: the d
 RR_INGEST_ON_START = "1"             # build a corpus index on first use
 EMBED_PROVIDER = "hosted"            # no Ollama there; any OpenAI-compatible /embeddings endpoint
 HOSTED_EMBED_BASE_URL = "https://openrouter.ai/api/v1"
-HOSTED_EMBED_MODEL = "nvidia/nemotron-3.5-embed-1b:free"
+HOSTED_EMBED_MODEL = "nvidia/nemotron-3.5-embed-1b"  # paid; the `:free` one can answer 400
 HOSTED_EMBED_API_KEY = "..."
 GROQ_API_KEY = "..."
 ```
