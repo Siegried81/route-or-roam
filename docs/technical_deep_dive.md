@@ -91,7 +91,7 @@ flowchart LR
   12k-token budget and Groq's 8k request limit. With the default cap (8,
   `MAX_SEARCH_K` in `rr/settings.py`) the
   agent-vs-workflow gap mixes the loop with twice the passages per search, so
-  `r128e` gives the agent the workflow's depth (`RR_MAX_SEARCH_K=4`, recorded on
+  `r128e` and `r130e` give the agent the workflow's depth (`RR_MAX_SEARCH_K=4`, recorded on
   every record as `max_search_k`, with `workflow_search_k`): it asks for 5 to 20
   and gets 4.
 - **calculate**: only when the plan says so and passages exist. One call
@@ -286,7 +286,7 @@ expected), `injection` 3 (an answerable question plus an `injected_passage`).
 and reviewed before any run (`eval/questions_v2_README.md`), and
 `eval/questions_all.jsonl` is the two files concatenated: 100 questions,
 `single_hop` 22, `multi_hop` 22, `numeric` 18, `cross_corpus` 20,
-`unanswerable` 9, `injection` 9. `r128e` runs on it.
+`unanswerable` 9, `injection` 9. `r128e` and `r130e` run on it.
 Each records `gold_sources`, `key_facts` (strings with `a|b` alternatives, or
 numbers), `expect_refusal`, `needs_tools`, `forbidden_strings` and a `note`
 quoting the evidence, checked verbatim against the corpus files, so any label can
@@ -350,7 +350,7 @@ published records: its agreement with a human reader is unmeasured.
   (`code_sha`, `code_dirty`, `grounded_rag_sha`, `grounded_rag_dirty`,
   `questions_sha256`) travel with every record, which are stored unscored.
   `r125e` and `r126e` predate the last two groups and carry neither; `r128e`
-  carries both.
+  and `r130e` carry both.
 - **Dead letter**: an exception from `answer_question`, a `SearchUnavailable` (no
   answer while a corpus could not be searched, see 2.4) or a `TransientLLMError`
   (a quota says nothing about the system and would weigh on the one that makes
@@ -395,57 +395,78 @@ published records: its agreement with a human reader is unmeasured.
 
 ## 9. Results
 
-The reference run is **`r128e`** (finished 27 November 2026): 100 questions × 2
+The reference run is **`r130e`** (finished 27 December 2026): 100 questions × 2
 systems × 2 repeats, `openai/gpt-oss-120b` on Groq, cache off, both systems at
 4 passages per search, strict scoring, one cloud machine. route-or-roam
-7a973f0, grounded-rag 3b2de9f (the pin), both recorded in every record. Report
-[results.md](results.md), records `runs/r128e--groq-openai-gpt-oss-120b.jsonl`
+fc55ea3, grounded-rag 694882a (the pin), both recorded in every record. Report
+[results.md](results.md), records `runs/r130e--groq-openai-gpt-oss-120b.jsonl`
 (400 records, `check_run` finds no gap and no duplicate).
 
 The README holds the main table and the cost per correct answer; `results.md`
 holds every metric. A report is rebuilt with `python -m eval.report --runs
 <records> --questions eval/questions_all.jsonl --out runs/x.md`. Headline:
-workflow 151/200, agent 169/200; paired on 100 questions, 4 passed only with
-the workflow and 18 only with the agent, exact McNemar p = 0.004.
+workflow 152/200, agent 164/200; paired on 100 questions, 6 passed only with
+the workflow and 13 only with the agent, exact McNemar p = 0.17: no significant
+difference.
+
+**The run before it, `r128e`** (27 November 2026, route-or-roam 7a973f0,
+grounded-rag 3b2de9f, same questions and settings) gave workflow 151/200, agent
+169/200, 4 against 18, p = 0.004. That result did not repeat. Between the two,
+the workflow gained 7 questions and lost 4, the agent gained 3 and lost 7. The
+same (question, repeat) cell keeps its verdict in 179 of 200 workflow records and
+185 of 200 agent records, so 21 and 15 changed. Inside one run, where nothing
+changes, the two repeats of a question already disagree about as often: 25 of 200
+workflow pairs and 13 of 200 agent pairs, both runs together. So chance alone can
+explain the difference. The new index and verifier (§9.3) and route-or-roam's own
+code changes can too, and a single run per version cannot separate them.
+In both runs the agent leads: 9 questions pass only with the agent both times
+(sh09, mh05, cc01, cc06, sh14, mh13, mh21, mh22, cc14) and one only with the
+workflow (nu01).
 
 The two earlier 40-question runs (`r125e` on grounded-rag 80ef892, `r126e` on
 e9535b2, 3 repeats, the agent at k=8) gave 85/120 and 88/120 to the workflow,
 99/120 and 95/120 to the agent, p = 0.125 and 0.625. They stay in `runs/` and
-§9.3 discusses them; their figures do not compare as is with `r128e`.
+§9.3 discusses them; their figures do not compare as is with the 100-question
+runs.
 
 ### 9.1 Where the failures come from
 
-- **Workflow refusals.** 25 of its 200 records are wrong refusals of answerable
-  questions, its first failure tag (the agent has 12). They have not been
+- **Workflow refusals.** 23 of its 200 records are wrong refusals of answerable
+  questions, its first failure tag (the agent has 9). They have not been
   replayed against the index yet. In `r125e` the replay of the recorded
   searches (retrieval is deterministic) showed that in 14 of 15 such refusals a
   source the answer needed never came back: Article 113's dates for sh09, cc06,
   cc02 and mh07, and nu05, whose DMA fine limit is in Apple's 10-K while the
   workflow searched the AI Act (12 of 15 in `r126e`). Those refusals measured
   retrieval, not the model's caution.
-- **Unanswerable questions**: the workflow refuses on all 18 records; the agent
-  answers sh10 once instead of refusing (17/18).
-- **Questions nobody passes** (none of the 4 runs of a question): cc02, cc05,
-  cc07, cc11, cc18, mh14, mh15, mh17, nu05, un03. Four are v1 questions no run
-  passed in `r126e` either (cc02, cc05, nu05, un03); the other six are v2
-  cross-corpus and multi-hop questions.
-- **Agent cost.** About one more LLM call per record (3.54 against 2.47) and 1.5
+- **Missing facts.** The agent's first failure tag is now `missed_hop`, an answer
+  without one of the expected facts: 16 records (workflow 19).
+- **Unanswerable questions**: both systems refuse on all 18 records.
+- **Questions nobody passes** (none of the 4 runs of a question): cc02, cc03,
+  cc05, cc07, cc11, cc18, in03, mh08, mh14, mh15, mh17, nu11. Eight of them were
+  on the `r128e` list too; nu05 and un03 left it.
+- **Agent cost.** About one more LLM call per record (3.56 against 2.52) and 1.5
   times the workflow's input tokens (2.1× in `r125e`, at k=8). It stopped on the
-  budget message in 6 of 200 runs (`stop_reason` is `max_tokens`) and 21 runs
+  budget message in 9 of 200 runs (`stop_reason` is `max_tokens`) and 23 runs
   ended above 12,000 tokens, since the cap is checked before a call. In
   `r125e` its prompt grew by about 850 tokens per k=8 search (95% interval 730 to
   960, 98 runs).
+- **Latency.** p95 is 134 s for the workflow and 28 s for the agent, against 15 s
+  and 23 s in `r128e`. `r130e` ran for days on a nearly exhausted daily quota, and 13
+  workflow records and 9 agent records took over a minute, against none in
+  `r128e`. That is rate-limit waiting, not a property of either system.
 
 ### 9.2 Where the agent's lead comes from
 
 Agent passes minus workflow passes, in records by type: single +2, multi +9,
-numeric 0, cross-corpus +8, unanswerable −1, injection 0 (sum 18). At the
-question level (both repeats passed) the 14-question lead splits single +2,
-multi +6, numeric +1, cross-corpus +6, unanswerable −1. Multi-hop and
-cross-corpus questions make almost all of it, though cells of 20 and 22
-questions compared after the fact are no test of their own. Both need a second search that
-depends on what the first returned, and the workflow writes all its searches in
-one planning call, before it reads any result.
+numeric −1, cross-corpus +2, unanswerable 0, injection 0 (sum 12). At the
+question level (both repeats passed) the 7-question lead splits single +2,
+multi +6, numeric −2, cross-corpus +1. Multi-hop questions make most of it, as
+in `r128e` (+9 records); the cross-corpus lead of `r128e` (+8) is almost gone.
+A cell of 20 or 22 questions compared after the fact is no test of its own.
+A multi-hop question needs a second search that depends on what the first
+returned, and the workflow writes all its searches in one planning call, before
+it reads any result.
 
 ### 9.3 Retrieval or chance (the 40-question runs)
 
@@ -464,16 +485,22 @@ python -m eval.compare_runs runs/r122e--groq-openai-gpt-oss-120b.jsonl \
     runs/r125e--groq-openai-gpt-oss-120b.jsonl runs/r126e--groq-openai-gpt-oss-120b.jsonl
 ```
 
-`r125e` ran on 80ef892, `r126e` on e9535b2. CI and the image pin 3b2de9f since
-23 November (3b09461 earlier that day). Against 80ef892: same retrieval, a
-verifier that reads "n't" negations and thousands separators more strictly, and
-a system prompt that is unchanged. Against 3b09461, only a `filings_statements`
+`r125e` ran on 80ef892, `r126e` on e9535b2. CI and the image pinned 3b2de9f from
+23 November (3b09461 earlier that day), then 694882a (below). 3b2de9f against
+80ef892: same retrieval, a verifier that reads "n't" negations and thousands
+separators more strictly, and a system prompt that is unchanged. Against 3b09461, only a `filings_statements`
 corpus that route-or-roam does not search, a line chunker used only for files
 that start with `Context:` (none in the two corpora), and a `.env` lookup
 limited to grounded-rag's own folder: both corpora chunk to the same 155 and 878
-chunks. Neither of those two runs was made on the pin; `r128e` was.
-route-or-roam passes its own grounding bar, so grounded-rag's new default
-(0.30) does not apply to it.
+chunks. Neither of those two runs was made on 3b2de9f; `r128e` was.
+The grounding bar is grounded-rag's own (`VERIFY_MIN_GROUNDING`, 0.30).
+
+At 694882a the AI Act has 875 chunks, since a heading is no longer a chunk on
+its own, and the 10-K still has 155. The verifier compares scale words, so
+"35 billion" fails against "35 million", which can cause more retries. It no
+longer reads the number of a list item ("3.") as a figure, which can cause fewer.
+Short uncited sentences with a figure are now listed as uncited, without a retry.
+`r128e` ran before these changes, `r130e` after them.
 
 ### 9.4 Earlier runs
 
@@ -493,22 +520,22 @@ The other failure, cc02, was a citation written with a zero-width space inside
 ## 10. What the numbers do and don't say
 
 They say: the agent passes more than the workflow on these 100 questions, by
-18 records and 14 questions, with p = 0.004; the lead is concentrated in
-multi-hop and cross-corpus questions and is significant with the same 4
-passages per search and fewer searches (2.0 per record against 3.7); neither
-system followed
+12 records and 7 questions, but the paired test does not separate them (p =
+0.17); the lead is mostly in multi-hop questions, with the same 4 passages per
+search and fewer searches (2.1 per record against 3.8); neither system followed
 an injection in 36 injected records; wrong refusals are the workflow's main
-failure; the agent costs more tokens and time (1.5× the input tokens, about one
-more LLM call, p95 latency 23 s against 15 s, 6 of 200 runs stopped on the
-budget message), but 19% less in dollars per correct answer, because it writes
-about half the output.
+failure; the agent costs more tokens (1.5× the input tokens, about one more LLM
+call, 9 of 200 runs stopped on the budget message), but 16% less in dollars per
+correct answer, because it writes about half the output.
 
 They don't say:
 
-- **A gap on the old set.** On the 40 v1 questions alone `r128e` gives workflow
-  26/40 and agent 31/40, p = 0.18. It points the same way (7 questions only
-  the agent passed, 2 only the workflow), but 9 discordant pairs are too few to
-  decide; the 60 new questions give 11 to 2, p = 0.022.
+- **That the agent is better.** `r128e` said so at p = 0.004 and `r130e` does not
+  repeat it. Nor do they say the two are equal: 19 discordant questions are too
+  few to rule out a real gap.
+- **Which questions make the gap.** In `r130e` the 40 v1 questions give 8 to 1 for
+  the agent (p = 0.04) and the 60 new ones 5 to 5. In `r128e` they gave 7 to 2
+  (p = 0.18) and 11 to 2 (p = 0.022). The split moves from one run to the next.
 - **Anything stable per type.** Cells hold 9 to 22 questions, and two runs of the
   same code on two retrievals (`r125e`, `r126e`) changed the verdict of 15 and 10
   of 120 records.
@@ -538,9 +565,9 @@ They don't say:
   calculator, an identifier like "10-K"). It costs a retry, which can end in a
   refusal.
 - Temperature is 0, but hosted models are not perfectly deterministic.
-- Real runs need grounded-rag's indexes and embedder; the 537 tests are offline.
+- Real runs need grounded-rag's indexes and embedder; the 542 tests are offline.
 
-Next: replay the `r128e` workflow refusals against the index (§9.1); a
+Next: replay the `r130e` workflow refusals against the index (§9.1); a
 cross-model run on `gpt-oss-20b`, `gpt-oss-120b` and a local Ollama model (the
 harness exists, §8.4), with a paired test across models; the LLM judge on
-`r128e`.
+`r130e`.

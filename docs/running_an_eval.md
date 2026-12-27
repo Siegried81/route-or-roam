@@ -19,12 +19,12 @@ python -m eval.run_compare --run-id r1 --repeats 3 --models openai/gpt-oss-120b 
 These defaults run `eval/questions.jsonl` (40 questions) with the agent at
 its default depth of 8 passages per search.
 
-**The published run.** `r128e` used the 100-question file, 2 repeats and the
+**The published run.** `r130e` used the 100-question file, 2 repeats and the
 workflow's depth for the agent too, so both systems read 4 passages per search:
 
 ```bash
-RR_MAX_SEARCH_K=4 python -m eval.run_compare --run-id r128e --questions eval/questions_all.jsonl --repeats 2 --models openai/gpt-oss-120b --workers 3
-python -m eval.check_run runs/r128e--groq-openai-gpt-oss-120b.jsonl --questions eval/questions_all.jsonl --repeats 2   # 400 records
+RR_MAX_SEARCH_K=4 python -m eval.run_compare --run-id r130e --questions eval/questions_all.jsonl --repeats 2 --models openai/gpt-oss-120b
+python -m eval.check_run runs/r130e--groq-openai-gpt-oss-120b.jsonl --questions eval/questions_all.jsonl --repeats 2   # 400 records
 ```
 
 **Resume.** Reuse the run id. Records already in `runs/r1--groq-openai-gpt-oss-120b.jsonl` are skipped,
