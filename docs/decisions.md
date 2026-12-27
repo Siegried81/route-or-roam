@@ -662,3 +662,45 @@ behind them is old.
   does not prove that questions work. Ask one after each deploy.
 - **Tests:** 525 before, 537 after (536 pass, 1 skipped). No published number
   changes.
+
+## 2026-12-27: grounded-rag pin moves to 694882a
+
+- **What:** CI, the Dockerfile, `rr/settings.py` and `.env.example` pin
+  grounded-rag at 694882a, up from 3b2de9f. `requirements.lock` gains
+  `qdrant-client`, which grounded-rag now requires.
+- **What a number means now:** three changes affect results. The AI Act goes from
+  878 to 875 chunks, because a heading is no longer a chunk on its own (the 10-K
+  keeps its 155). The verifier compares scale words, so "35 billion" no longer
+  passes against "35 million", which can cause more retries. It no longer reads
+  the number of a list item ("3.") as a figure, which can cause fewer. `r128e`
+  ran on 3b2de9f and does not measure this commit; `r130e` does (next entry).
+- **Display only:** a short uncited sentence that holds a figure is now listed as
+  uncited. That list does not cause a retry.
+- **Existing indexes:** `ensure_index` builds only a missing index, so an old one
+  keeps its 878 chunks. Rebuild it after the bump (`docs/deploy.md`).
+- **Correction to the 2026-11-23 pin entry:** it says route-or-roam passes its own
+  grounding bar. It does not: `rr/grounded.py` reads grounded-rag's
+  `VERIFY_MIN_GROUNDING` (0.30).
+- **Checked, no LLM call:** `eval.locate_gold` finds 0 missing gold sources.
+
+## 2026-12-27: Results are `r130e`, and the agent's lead is no longer significant
+
+- **What:** the README, `docs/results.md` and the deep dive now report `r130e`
+  instead of `r128e`. Same 100 questions, 2 repeats, both systems at k=4, same
+  model. route-or-roam fc55ea3, grounded-rag 694882a, the new pin.
+- **Numbers:** workflow 152/200, agent 164/200; at the question level 71/100 and
+  78/100; 6 questions only the workflow passed, 13 only the agent, exact McNemar
+  p = 0.17. `r128e` gave 151, 169, 4, 18 and p = 0.004. Dollars per correct
+  answer $0.0019 and $0.0016.
+- **What changes in the claim:** the docs said the agent passes significantly
+  more. They now say it led in both runs and that the size of the lead did not
+  repeat. The cross-corpus lead went from 8 records to 2; multi-hop stays at 9.
+- **What the difference between the two runs measures:** not one thing. The AI Act
+  index, the verifier and route-or-roam's own code (`rr/fence.py`, `rr/tools.py`,
+  `rr/llm.py`, `rr/common.py`) all changed, and each version ran once. It is not
+  evidence that the pin made the agent worse.
+- **Latency:** the run waited on Groq's rate limits, so its p95 (134 s and 28 s)
+  is not a speed.
+- **Kept:** the `r128e` records and report stay in `runs/`, and the README shows
+  the two runs side by side. `tests/test_published_run.py` checks both.
+- **Tests:** 537 before, 542 after (541 pass, 1 skipped).

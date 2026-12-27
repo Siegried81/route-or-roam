@@ -1,0 +1,13 @@
+# The default rules, minus one false positive: "key" in a run record is the
+# sha256 made by eval/run_compare.py record_key(), not a credential.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^runs/[^/]+\.jsonl$''']
+regexes = ['''^key": "[0-9a-f]{64}"''']

@@ -25,6 +25,7 @@ certifi==2026.10.23
     #   httpcore
     #   httpx
     #   langchain-core
+    #   qdrant-client
     #   requests
 charset-normalizer==3.5.2
     # via requests
@@ -45,11 +46,17 @@ fastapi==0.165.0
     #   -r requirements.txt
 fonttools==4.68.0
     # via matplotlib
+grpcio==1.86.1
+    # via qdrant-client
 h11==0.16.0
     # via
     #   httpcore
     #   httpcore2
     #   uvicorn
+h2==4.4.1
+    # via httpx
+hpack==4.2.0
+    # via h2
 httpcore==1.0.9
     # via httpx
 httpcore2==2.16.0
@@ -59,8 +66,11 @@ httpx==0.29.0
     #   -c requirements-dev.txt
     #   langchain-core
     #   langgraph-sdk
+    #   qdrant-client
 httpx2==2.16.0
     # via langsmith
+hyperframe==6.2.1
+    # via h2
 idna==3.20
     # via
     #   anyio
@@ -129,6 +139,7 @@ numpy==2.5.5
     #   matplotlib
     #   pandas
     #   pydeck
+    #   qdrant-client
     #   rank-bm25
     #   streamlit
 opentelemetry-api==1.45.2
@@ -152,8 +163,12 @@ pillow==13.0.0
     # via
     #   matplotlib
     #   streamlit
+portalocker==4.5.0
+    # via qdrant-client
 protobuf==7.36.2
-    # via streamlit
+    # via
+    #   qdrant-client
+    #   streamlit
 pyarrow==26.0.1
     # via streamlit
 pydantic==2.14.4
@@ -164,6 +179,7 @@ pydantic==2.14.4
     #   langchain-core
     #   langgraph
     #   langsmith
+    #   qdrant-client
 pydantic-core==2.50.5
     # via pydantic
 pydeck==0.9.3
@@ -190,6 +206,8 @@ pyyaml==6.0.4
     # via
     #   -c requirements-dev.txt
     #   langchain-core
+qdrant-client==1.21.0
+    # via -r ../grounded-rag/requirements.txt
 rank-bm25==0.2.2
     # via
     #   -c requirements.txt
@@ -239,6 +257,7 @@ typing-extensions==4.16.0
     #   altair
     #   anyio
     #   fastapi
+    #   grpcio
     #   httpx2
     #   langchain-core
     #   langchain-protocol
@@ -257,7 +276,9 @@ typing-inspection==0.4.5
 tzdata==2026.6
     # via python-dateutil
 urllib3==2.8.0
-    # via requests
+    # via
+    #   qdrant-client
+    #   requests
 uuid-utils==0.19.0
     # via
     #   langchain-core

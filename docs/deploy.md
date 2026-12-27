@@ -71,6 +71,23 @@ docker compose --profile tools --profile local-llm run --rm ingest   # both inde
 docker compose up --build                                            # API + UI on :8001
 ```
 
+After a change of `GROUNDED_RAG_REF`, rebuild the indexes: an existing one is
+never replaced on its own, and it keeps the chunks of the old commit. With Docker,
+`--build` matters: without it, `ingest` runs in the old image and makes the old
+chunks again. The API keeps its index in memory, so `--force-recreate` restarts it
+even when its image has not changed.
+
+```bash
+docker compose --profile tools --profile local-llm run --build --rm ingest
+docker compose up --build -d --force-recreate
+```
+
+With a local grounded-rag, check out the new commit and run `python cli.py ingest
+--corpus <name>` once per corpus. A copy downloaded by `RR_FETCH_GROUNDED_RAG=1` is
+never updated either: delete its folder, and the next start downloads the new
+commit. Render and Streamlit Cloud have no persistent disk and rebuild by
+themselves.
+
 The published image runs alone with `docker run -d -p 8001:8001 --env-file .env
 siegried/route-or-roam`. Without grounded-rag's indexes the API and UI start
 but cannot answer: build them with the `ingest` service above, or set
@@ -114,7 +131,7 @@ first import instead. Deploy `app.py` and put these in the app's *Secrets*
 ```toml
 RR_FETCH_GROUNDED_RAG = "1"          # download grounded-rag's archive into GROUNDED_RAG_PATH
 GROUNDED_RAG_PATH = ".grounded-rag"  # relative to this repository
-GROUNDED_RAG_REF = "3b2de9faa11963c770255e670e098a49fc2823fa"  # optional: the default, the commit CI tests
+GROUNDED_RAG_REF = "694882abac4a1913a273e0e0b4baa722c09518a7"  # optional: the default, the commit CI tests
 RR_INGEST_ON_START = "1"             # build a corpus index on first use
 EMBED_PROVIDER = "hosted"            # no Ollama there; any OpenAI-compatible /embeddings endpoint
 HOSTED_EMBED_BASE_URL = "https://openrouter.ai/api/v1"

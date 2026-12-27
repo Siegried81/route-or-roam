@@ -30,7 +30,7 @@ GROUNDED_RAG_PATH = (ROOT / os.getenv("GROUNDED_RAG_PATH", "../grounded-rag")).r
 # the deployed app and retrieve with code no run measured.
 FETCH_GROUNDED_RAG = os.getenv("RR_FETCH_GROUNDED_RAG", "0") == "1"
 GROUNDED_RAG_REPO = os.getenv("GROUNDED_RAG_REPO", "https://github.com/Siegried81/grounded-rag")
-GROUNDED_RAG_REF = os.getenv("GROUNDED_RAG_REF", "3b2de9faa11963c770255e670e098a49fc2823fa")
+GROUNDED_RAG_REF = os.getenv("GROUNDED_RAG_REF", "694882abac4a1913a273e0e0b4baa722c09518a7")
 # Build a corpus index on first use when it is missing. Same switch as
 # docker/entrypoint.sh, which does it before the API starts; here it covers
 # the Streamlit app, which has no entrypoint before it. Off by default for
