@@ -17,7 +17,7 @@ request, in three jobs:
   commit, run `python -m eval.locate_gold`, relabel what it reports, then
   change the sha in all three, in `.env.example` and in the Streamlit Cloud
   block below.
-- **web**: `npm ci && npm run build` on Node 26, the version of the image.
+- **web**: `npm ci && npm test && npm run build` on Node 26, the version of the image.
 - **docker**: builds the image, starts it with the fake embedder
   (`RR_INGEST_ON_START=1 EMBED_PROVIDER=fake`, no key), waits for
   `/api/health` and fails if an index build failed.

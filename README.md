@@ -20,6 +20,11 @@ route-or-roam is the test bench. Retrieval, the answer prompt and the verifier
 come from grounded-rag, imported in place, never copied. CI, the Docker image
 and the published run all use commit 694882a.
 
+**Live demo:** [web app on Render](https://route-or-roam.onrender.com/) or
+[Streamlit](https://route-or-roam.streamlit.app/). Docker image: [`siegried/route-or-roam`](https://hub.docker.com/r/siegried/route-or-roam).
+The free tiers sleep when nobody uses them. A cold start on Render can take a few minutes, because it
+rebuilds the indexes, and Streamlit shows a button to click first.
+
 ## Workflow or agent
 
 - **Workflow** (`rr/workflow.py`): code fixes the route, at most 4 LLM calls.

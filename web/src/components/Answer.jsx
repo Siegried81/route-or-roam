@@ -1,19 +1,15 @@
-// Final answer with [S#] citations turned into chips; the models sometimes write 【S#】 instead.
-const CITE_RE = /\[(S\d+)\]|【(S\d+)】/g;
+import { answerParts } from "../answerParts.js";
 
+// Final answer with its bold text and [S#] citations drawn instead of shown as raw markup.
 export default function Answer({ text, passages, cited }) {
   if (!text) return <div className="answer empty">(no answer)</div>;
   const bySid = Object.fromEntries((passages || []).map((p) => [p.sid, p]));
-  const parts = [];
-  let last = 0;
-  for (const m of text.matchAll(CITE_RE)) {
-    parts.push(text.slice(last, m.index));
-    const sid = m[1] || m[2];
-    parts.push(<CiteChip key={m.index} sid={sid} passage={bySid[sid]} verified={cited.includes(sid)} />);
-    last = m.index + m[0].length;
-  }
-  parts.push(text.slice(last));
-  return <div className="answer">{parts}</div>;
+  const draw = (part, i) => {
+    if (part.bold) return <strong key={i}>{part.bold.map(draw)}</strong>;
+    if (part.sid) return <CiteChip key={i} sid={part.sid} passage={bySid[part.sid]} verified={cited.includes(part.sid)} />;
+    return part.text;
+  };
+  return <div className="answer">{answerParts(text).map(draw)}</div>;
 }
 
 export function CiteChip({ sid, passage, verified = true }) {
