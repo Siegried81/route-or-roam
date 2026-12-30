@@ -95,5 +95,7 @@ checkpointed state so the error record still shows the calls and tokens spent.
   other failure leaves the run paused on the server.
 - Results tab: the Wilson interval, n per type and the paired sentence sit next
   to the rates; under 600px the chart gives way to the table.
+- Answers show bold text and `[S#]` citations (`web/src/answerParts.js`, checked by
+  `npm test`). Any other markdown stays as written.
 - An AI disclosure footer is always visible: answers come from a model and can
   be wrong; check the cited sources.
