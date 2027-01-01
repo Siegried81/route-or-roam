@@ -4,4 +4,4 @@
 pytest>=9.2.0
 httpx>=0.29.0  # FastAPI TestClient in tests/test_api.py
 # tests/test_deploy_config.py parses render.yaml, docker-compose.yml and the CI workflow.
-pyyaml>=6.0.4
+pyyaml>=6.0.5
